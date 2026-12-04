@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -77,6 +78,7 @@ class MainActivity : Activity() {
     private var selectedFps = "30"
     private var selectedVideoSpeed = "1×"
     private var selectedRenderSpeed = "Balanced"
+    private var selectedCpuThreads = "Auto"
     private var renderInProgress = false
 
     private val prefs by lazy { getSharedPreferences("motion-studio", MODE_PRIVATE) }
@@ -127,10 +129,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             gravity = Gravity.CENTER_VERTICAL
         }
         val logo = ImageView(this).apply {
-            setImageResource(R.drawable.ic_launcher)
+            setImageResource(R.drawable.ic_clapperboard)
+            imageTintList = ColorStateList.valueOf(cyan)
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        topBar.addView(logo, LinearLayout.LayoutParams(dp(42), dp(42)))
+        topBar.addView(logo, LinearLayout.LayoutParams(dp(34), dp(34)))
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
@@ -139,7 +142,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         brand.addView(label("DANZKU", 10, cyan, true))
         brand.addView(label("Motion Studio", 20, textPrimary, true))
         topBar.addView(brand)
-        val version = label("v0.5.0", 10, textSecondary, true)
+        val version = label("v0.6.0", 10, textSecondary, true)
         topBar.addView(version)
         root.addView(topBar)
 
@@ -170,11 +173,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             elevation = dp(8).toFloat()
         }
         root.addView(bottomNavigation, LinearLayout.LayoutParams(-1, dp(67)))
-        addNavItem("home", "⌂", "Beranda")
-        addNavItem("editor", "▣", "Editor")
-        addNavItem("export", "↗", "Ekspor")
-        addNavItem("projects", "▤", "Proyek")
-        addNavItem("settings", "⚙", "Setelan")
+        addNavItem("home", R.drawable.ic_house, "Beranda")
+        addNavItem("editor", R.drawable.ic_code, "Editor")
+        addNavItem("export", R.drawable.ic_clapperboard, "Ekspor")
+        addNavItem("projects", R.drawable.ic_folder_open, "Proyek")
+        addNavItem("settings", R.drawable.ic_settings, "Setelan")
 
         setContentView(root)
         navigateTo("home")
@@ -205,11 +208,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         heroCopy.addView(space(7))
         heroCopy.addView(label("Edit HTML, lihat preview, lalu render langsung di HP.", 12, textSecondary, false))
         heroTop.addView(heroCopy)
-        val heroLogo = ImageView(this).apply {
-            setImageResource(R.drawable.ic_launcher)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }
-        heroTop.addView(heroLogo, LinearLayout.LayoutParams(dp(82), dp(82)))
+        val heroLogo = iconView(R.drawable.ic_clapperboard, 64, cyan)
+        heroTop.addView(heroLogo, LinearLayout.LayoutParams(dp(64), dp(64)))
         hero.addView(heroTop)
         hero.addView(space(16))
         val createButton = button("＋  Buat proyek baru", true).apply {
@@ -223,22 +223,22 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(sectionTitle("Mulai cepat", "PILIH WORKFLOW"))
         content.addView(space(8))
         val quickGrid = horizontal()
-        quickGrid.addView(actionTile("▣", "Editor HTML", "Preview langsung") {
+        quickGrid.addView(actionTile(R.drawable.ic_code, "Editor HTML", "Preview langsung") {
             navigateTo("editor")
         }, LinearLayout.LayoutParams(0, dp(104), 1f))
         quickGrid.addView(spaceWidth(9))
-        quickGrid.addView(actionTile("↗", "Render lokal", "Atur kualitas video") {
+        quickGrid.addView(actionTile(R.drawable.ic_clapperboard, "Render lokal", "Atur kualitas video") {
             navigateTo("export")
         }, LinearLayout.LayoutParams(0, dp(104), 1f))
         content.addView(quickGrid)
         content.addView(space(9))
         val quickGrid2 = horizontal()
-        quickGrid2.addView(actionTile("⇧", "Impor HTML", "Buka file .html") {
+        quickGrid2.addView(actionTile(R.drawable.ic_upload, "Impor HTML", "Buka file .html") {
             navigateTo("editor")
             importHtml()
         }, LinearLayout.LayoutParams(0, dp(96), 1f))
         quickGrid2.addView(spaceWidth(9))
-        quickGrid2.addView(actionTile("⚙", "Pengaturan", "Codec & render") {
+        quickGrid2.addView(actionTile(R.drawable.ic_sliders, "Pengaturan", "Codec & render") {
             navigateTo("settings")
         }, LinearLayout.LayoutParams(0, dp(96), 1f))
         content.addView(quickGrid2)
@@ -407,15 +407,15 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         presetCard.addView(sectionTitle("Preset cepat", "ONE TAP"))
         presetCard.addView(space(9))
         val row = horizontal()
-        row.addView(presetTile("Fast", "720p · 30 FPS", "8 Mbps", "⚡") {
+        row.addView(presetTile("Fast", "720p · 30 FPS", "8 Mbps", R.drawable.ic_zap) {
             applyPreset("Fast")
         }, LinearLayout.LayoutParams(0, dp(105), 1f))
         row.addView(spaceWidth(8))
-        row.addView(presetTile("Balanced", "1080p · 30 FPS", "12 Mbps", "◇") {
+        row.addView(presetTile("Balanced", "1080p · 30 FPS", "12 Mbps", R.drawable.ic_gauge) {
             applyPreset("Balanced")
         }, LinearLayout.LayoutParams(0, dp(105), 1f))
         row.addView(spaceWidth(8))
-        row.addView(presetTile("Quality", "4K · 30 FPS", "35 Mbps", "✦") {
+        row.addView(presetTile("Quality", "4K · 30 FPS", "35 Mbps", R.drawable.ic_sparkles) {
             applyPreset("Quality")
         }, LinearLayout.LayoutParams(0, dp(105), 1f))
         presetCard.addView(row)
@@ -598,7 +598,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         engine.addView(label("Render engine", 15, textPrimary, true))
         engine.addView(space(10))
         infoRow(engine, "Hardware path", "OpenGL ES / EGL → MediaCodec Surface")
-        infoRow(engine, "Software fallback", "FFmpegKit · libx264 / libx265")
+        infoRow(engine, "Software fallback", "FFmpegKit · x264 multi-core")
+        infoRow(engine, "Logical CPU cores", Runtime.getRuntime().availableProcessors().toString())
         infoRow(engine, "Target ABI", "arm64-v8a")
         infoRow(engine, "Render location", "Perangkat ini · offline capable")
         content.addView(engine)
@@ -607,7 +608,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val app = card()
         app.addView(label("Aplikasi", 15, textPrimary, true))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.5.0")
+        infoRow(app, "Versi", "0.6.0")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
