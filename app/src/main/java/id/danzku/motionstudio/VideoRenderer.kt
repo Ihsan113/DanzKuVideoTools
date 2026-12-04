@@ -265,6 +265,8 @@ class VideoRenderer(
                     val encoded = codec.getOutputBuffer(outputIndex)
                     if (encoded != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                         val started = try {
+                            encoded.position(info.offset)
+                            encoded.limit(info.offset + info.size)
                             muxer?.writeSampleData(0, encoded, info)
                             true
                         } catch (_: Throwable) {
