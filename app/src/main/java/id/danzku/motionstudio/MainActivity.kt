@@ -1144,26 +1144,27 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 else -> fieldColor
             }
             tiles.forEach { tile ->
-                tile.background = GradientDrawable().apply {
+                val container = tile as? LinearLayout ?: return@forEach
+                container.background = GradientDrawable().apply {
                     setColor(backgroundColor)
                     cornerRadius = dp(16).toFloat()
                     if (active) setStroke(dp(1), cyan)
                 }
-                if (tile.getChildAt(0) is TextView) {
-                    val title = tile.getChildAt(0) as TextView
+                if (container.getChildAt(0) is TextView) {
+                    val title = container.getChildAt(0) as TextView
                     title.setTextColor(
                         if (active) cyan
                         else if (name == "Quality") Color.rgb(255, 205, 112)
                         else textPrimary
                     )
                 } else {
-                    val icon = tile.getChildAt(0) as? ImageView
+                    val icon = container.getChildAt(0) as? ImageView
                     icon?.imageTintList = ColorStateList.valueOf(
                         if (active) cyan
                         else if (name == "Quality") Color.rgb(255, 205, 112)
                         else textSecondary
                     )
-                    val title = tile.getChildAt(2) as? TextView
+                    val title = container.getChildAt(2) as? TextView
                     title?.setTextColor(if (active) cyan else textPrimary)
                 }
             }
@@ -1512,7 +1513,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             typeface = Typeface.MONOSPACE
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = rounded(fieldColor, 13)
-            textIsSelectable = true
+            isTextSelectable = true
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = false
