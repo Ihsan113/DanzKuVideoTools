@@ -83,6 +83,7 @@ class VideoRenderer(
             val frames = seconds * fps
             val info = MediaCodec.BufferInfo()
             for (frame in 0 until frames) {
+                seekAnimations(frame.toDouble() / fps)
                 val bitmap = captureFrame(width, height)
                 try {
                     val yuv = bitmapToYuv420(bitmap, width, height, colorFormat)
@@ -168,6 +169,28 @@ class VideoRenderer(
             throw IllegalStateException("HTML tidak selesai dimuat dalam 30 detik")
         }
         Thread.sleep(450)
+    }
+
+    private fun seekAnimations(timeSeconds: Double) {
+        val latch = CountDownLatch(1)
+        main.post {
+            try {
+                val script = "(function(t) {" +
+                    "try {" +
+                    "document.getAnimations({subtree:true}).forEach(function(a){try{a.pause();a.currentTime=t*1000;}catch(e){}});" +
+                    "window.__DANZKU_RENDER_TIME__=t;" +
+                    "window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));" +
+                    "} catch(e) {}" +
+                    "return true;" +
+                    "})(" + timeSeconds.toString() + ");"
+                webView.evaluateJavascript(script) { latch.countDown() }
+            } catch (_: Throwable) {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(5, TimeUnit.SECONDS)) {
+            throw IllegalStateException("Timeout saat mengatur waktu animasi HTML")
+        }
     }
 
     private fun captureFrame(width: Int, height: Int): Bitmap {
