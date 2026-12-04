@@ -325,15 +325,22 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             val hw: Boolean,
             val sizeRateSupported: Boolean,
             val bitrateSupported: Boolean,
-            val bitrateMode: Int
+            val bitrateMode: Int?
         )
         val candidates = mutableListOf<Candidate>()
         for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
             if (!info.isEncoder || info.supportedTypes.none { it.equals(mime, true) }) continue
             try {
                 val caps = info.getCapabilitiesForType(mime)
-                if (!caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)) continue
-                val video = caps.videoCapabilities ?: continue
+                if (!caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)) {
+                    onLog("Skipping encoder without Surface input: " + info.name)
+                    continue
+                }
+                val video = caps.videoCapabilities
+                if (video == null) {
+                    onLog("Skipping encoder without video capability metadata: " + info.name)
+                    continue
+                }
                 // Several vendor MediaCodec implementations under-report their advertised capabilities.
                 // Rank those declarations, but let configure/start be the final support test.
                 val sizeRateOk = try {
@@ -354,14 +361,14 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 }
 
                 val encoderCaps = caps.encoderCapabilities
-                val bitrateMode = when {
+                val bitrateMode: Int? = when {
                     encoderCaps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR) ->
                         MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
                     encoderCaps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) ->
                         MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
                     encoderCaps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ) ->
                         MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ
-                    else -> continue
+                    else -> null // Keep the candidate; vendor encoders may accept their default bitrate mode.
                 }
                 candidates.add(Candidate(info, hw, sizeRateOk, bitrateOk, bitrateMode))
                 onLog(
@@ -371,8 +378,12 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                         " · advertisedBitrate=" + bitrateOk +
                         " · surface=true"
                 )
-            } catch (_: Throwable) { }
+            } catch (inspectionError: Throwable) {
+                onLog("Encoder capability inspection failed: " + info.name + " · " +
+                    (inspectionError.message ?: inspectionError.javaClass.simpleName))
+            }
         }
+        onLog("Surface encoder candidates discovered: " + candidates.size)
         if (candidates.isEmpty()) {
             val requirement = if (requireHardwareEncoder) " hardware" else ""
             throw IllegalStateException("Tidak ada encoder" + requirement + " Surface untuk " + mime + ". Codec ini atau resolusi/FPS/bitrate tidak didukung perangkat.")
@@ -393,14 +404,14 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                    setInteger(MediaFormat.KEY_BITRATE_MODE, candidate.bitrateMode)
+                    candidate.bitrateMode?.let { setInteger(MediaFormat.KEY_BITRATE_MODE, it) }
                 }
                 onLog(
                     "Trying encoder candidate: " + candidate.info.name +
                         " · hardware=" + candidate.hw +
                         " · advertisedSizeFps=" + candidate.sizeRateSupported +
                         " · advertisedBitrate=" + candidate.bitrateSupported +
-                        " · bitrateMode=" + candidate.bitrateMode
+                        " · bitrateMode=" + (candidate.bitrateMode?.toString() ?: "platform-default")
                 )
                 mediaCodec = MediaCodec.createByCodecName(candidate.info.name)
                 mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
