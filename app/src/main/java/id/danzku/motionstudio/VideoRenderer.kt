@@ -87,22 +87,34 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         }
 
         if (outputFormat == "MP4" && codec != "VP9") {
-            try {
-                return renderHardware(
-                    html, width, height, seconds, fps, mime, bitrate, playbackSpeed, onProgress
+            onProgress(0, "Preflight hardware · menguji pipeline Surface dan finalisasi MP4")
+            val probeFrames = minOf(6, (seconds * fps).coerceAtLeast(1))
+            val probe = try {
+                renderHardware(
+                    html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
+                    onProgress = { _, _ -> },
+                    frameLimit = probeFrames
                 )
-            } catch (setupError: HardwareEncoderSetupException) {
-                val reason = setupError.cause?.message ?: setupError.message ?: "Konfigurasi encoder tidak didukung"
+            } catch (preflightError: Exception) {
+                val reason = preflightError.cause?.message ?: preflightError.message
+                    ?: "Preflight hardware tidak berhasil"
                 onProgress(
                     0,
-                    "Hardware tidak dapat diinisialisasi · mulai software fallback " +
-                        codec + " CPU " + encodePreset
+                    "Preflight hardware gagal · mulai CPU dari frame pertama"
                 )
                 return SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
                     playbackSpeed, encodePreset, cpuThreads, reason, onProgress
                 )
             }
+
+            probe.file.delete()
+            onProgress(0, "Preflight berhasil · render utama dikunci ke hardware")
+            return renderHardware(
+                html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
+                onProgress = onProgress,
+                frameLimit = null
+            )
         }
 
         return SoftwareFallbackRenderer(context, webView).render(
@@ -114,7 +126,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
     private fun renderHardware(
         html: String, width: Int, height: Int, seconds: Int, fps: Int,
         mime: String, bitrate: Int, playbackSpeed: Double,
-        onProgress: (Int, String) -> Unit
+        onProgress: (Int, String) -> Unit,
+        frameLimit: Int? = null
     ): RenderResult {
         require(width >= 320 && height >= 320 && width % 2 == 0 && height % 2 == 0) { "Dimensi harus minimal 320 px dan genap" }
         require(seconds in 1..30) { "Durasi lokal harus 1–30 detik" }
@@ -152,7 +165,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             egl = EglSurfaceRenderer(inputSurface, width, height)
 
-            val totalFrames = seconds * fps
+            val requestedFrames = seconds * fps
+            val totalFrames = frameLimit?.coerceIn(1, requestedFrames) ?: requestedFrames
             val info = MediaCodec.BufferInfo()
             for (index in 0 until totalFrames) {
                 val ptsUs = index * 1_000_000L / fps
@@ -185,10 +199,11 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             onProgress(98, "Menutup file MP4 hardware")
             muxer.stop()
             muxerStarted = false
-            if (!output.exists() || output.length() < 1024L) {
+            val minimumOutputBytes = if (frameLimit != null) 64L else 1024L
+            if (!output.exists() || output.length() < minimumOutputBytes) {
                 throw IllegalStateException("MP4 hardware tidak valid setelah finalisasi")
             }
-            onProgress(100, "Render hardware selesai · MP4 terverifikasi")
+            if (frameLimit == null) onProgress(100, "Render hardware selesai · MP4 terverifikasi")
             return RenderResult(output, encoder.info.name, encoder.hardware, width, height, fps, bitrate, "MP4", playbackSpeed)
         } catch (t: Throwable) {
             output.delete()
