@@ -1627,6 +1627,180 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         toast(name + " preset diterapkan")
     }
 
+    private fun projectSettingsWatcher(action: () -> Unit) =
+        object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                action()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        }
+
+    private fun normalizeHexColor(value: String): String? {
+        val trimmed = value.trim().uppercase()
+        val normalized = if (trimmed.startsWith("#")) trimmed else "#$trimmed"
+        return normalized.takeIf { it.matches(Regex("^#[0-9A-F]{6}$")) }
+    }
+
+    private fun parseProjectColor(value: String): Int =
+        try { Color.parseColor(normalizeHexColor(value) ?: "#071321") }
+        catch (_: Throwable) { Color.rgb(7, 19, 33) }
+
+    private fun saveProjectSettings() {
+        if (!::customWidth.isInitialized || !::customHeight.isInitialized ||
+            !::ratioNumerator.isInitialized || !::ratioDenominator.isInitialized ||
+            !::durationInput.isInitialized || !::speedInput.isInitialized ||
+            !::backgroundHexInput.isInitialized
+        ) return
+
+        val safeColor = normalizeHexColor(backgroundHexInput.text.toString()) ?: selectedBackgroundColor
+        val safeSpeed = try { getPlaybackSpeed() } catch (_: Throwable) { projectSettings.playbackSpeed }
+        val updated = MotionProjectSettings(
+            resolution = selectedResolution,
+            aspectRatio = selectedRatio,
+            customWidth = customWidth.text.toString().toIntOrNull()?.coerceIn(320, 7680)?.let { it - it % 2 }
+                ?: projectSettings.customWidth,
+            customHeight = customHeight.text.toString().toIntOrNull()?.coerceIn(320, 7680)?.let { it - it % 2 }
+                ?: projectSettings.customHeight,
+            customRatioNumerator = ratioNumerator.text.toString().toIntOrNull()?.coerceIn(1, 100)
+                ?: projectSettings.customRatioNumerator,
+            customRatioDenominator = ratioDenominator.text.toString().toIntOrNull()?.coerceIn(1, 100)
+                ?: projectSettings.customRatioDenominator,
+            durationSeconds = durationInput.text.toString().toIntOrNull()?.coerceIn(1, 30)
+                ?: projectSettings.durationSeconds,
+            backgroundMode = selectedBackgroundMode,
+            backgroundColor = safeColor,
+            playbackSpeed = safeSpeed
+        )
+        projectSettings = updated
+        selectedBackgroundColor = safeColor
+        prefs.edit().putString("project_settings", updated.toJson().toString()).apply()
+    }
+
+    private fun updateBackgroundControls() {
+        if (!::backgroundHexInput.isInitialized || !::backgroundColorPreview.isInitialized) return
+        val enabled = selectedBackgroundMode != "Original"
+        backgroundHexInput.isEnabled = enabled
+        backgroundHexInput.alpha = if (enabled) 1f else 0.55f
+        backgroundColorPreview.alpha = if (enabled) 1f else 0.55f
+    }
+
+    private fun updateTimelineDuration() {
+        if (!::timeline.isInitialized || !::timelineLabel.isInitialized) return
+        val durationMs = getDurationSeconds() * 1000
+        val currentMs = durationMs * timeline.progress / timeline.max.coerceAtLeast(1)
+        if (currentMs > durationMs) pausePreviewAt(durationMs)
+        else updateTimelinePosition(currentMs)
+    }
+
+    private fun projectSettingsFromHtml(html: String): MotionProjectSettings? {
+        return try {
+            val match = Regex(
+                """<script\\b[^>]*id=["']danzku-project-settings["'][^>]*>(.*?)</script>""",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+            ).find(html) ?: return null
+            MotionProjectSettings.fromJson(org.json.JSONObject(match.groupValues[1].trim()))
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun applyProjectSettingsFromHtml(html: String) {
+        val imported = projectSettingsFromHtml(html) ?: return
+        projectSettings = imported
+        selectedResolution = imported.resolution
+        selectedRatio = imported.aspectRatio
+        selectedBackgroundMode = imported.backgroundMode
+        selectedBackgroundColor = imported.backgroundColor
+        selectedVideoSpeed = imported.playbackSpeed.toString() + "×"
+
+        if (::customWidth.isInitialized) customWidth.setText(imported.customWidth.toString())
+        if (::customHeight.isInitialized) customHeight.setText(imported.customHeight.toString())
+        if (::ratioNumerator.isInitialized) ratioNumerator.setText(imported.customRatioNumerator.toString())
+        if (::ratioDenominator.isInitialized) ratioDenominator.setText(imported.customRatioDenominator.toString())
+        if (::durationInput.isInitialized) durationInput.setText(imported.durationSeconds.toString())
+        if (::durationSeek.isInitialized) durationSeek.progress = imported.durationSeconds - 1
+        if (::speedInput.isInitialized) speedInput.setText(imported.playbackSpeed.toString())
+        if (::backgroundHexInput.isInitialized) backgroundHexInput.setText(imported.backgroundColor)
+        if (::backgroundColorPreview.isInitialized) {
+            backgroundColorPreview.background = rounded(parseProjectColor(imported.backgroundColor), 10)
+        }
+
+        if (groupButtons.containsKey("resolution")) setChoice("resolution", selectedResolution)
+        if (groupButtons.containsKey("ratio")) setChoice("ratio", selectedRatio)
+        if (groupButtons.containsKey("backgroundMode")) setChoice("backgroundMode", selectedBackgroundMode)
+        if (groupButtons.containsKey("videoSpeed")) {
+            val known = listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×")
+            if (selectedVideoSpeed !in known) selectedVideoSpeed = "Custom"
+            setChoice("videoSpeed", selectedVideoSpeed)
+        }
+        updateCustomRows()
+        updateBackgroundControls()
+        updatePreviewViewport()
+        saveProjectSettings()
+    }
+
+    private fun injectProjectSettingsIntoHtml(sourceHtml: String): String {
+        val settings = projectSettings.toJson().toString()
+        val mode = selectedBackgroundMode
+        val color = normalizeHexColor(selectedBackgroundColor) ?: "#071321"
+        val overrideCss = when (mode) {
+            "Solid" -> """
+                html, body { background-color: $color !important; }
+                #danzku-stage { background-color: $color !important; }
+            """.trimIndent()
+            "Green Screen" -> """
+                html, body, #danzku-stage {
+                    background-color: $color !important;
+                    background-image: none !important;
+                }
+                body::before, body::after, #danzku-stage::before, #danzku-stage::after {
+                    background-image: none !important;
+                }
+            """.trimIndent()
+            else -> ""
+        }
+        val injected = """
+            <style id="danzku-project-overrides">
+                :root { --danzku-project-background: $color; }
+                $overrideCss
+            </style>
+            <script id="danzku-project-settings" type="application/json">$settings</script>
+            <script>
+                (function(){
+                    var settings = $settings;
+                    window.__DANZKU_PROJECT_SETTINGS__ = settings;
+                    document.documentElement.setAttribute('data-danzku-background-mode', settings.backgroundMode);
+                    document.documentElement.style.setProperty('--danzku-project-background', settings.backgroundColor);
+                    if (document.body) {
+                        document.body.setAttribute('data-danzku-background-mode', settings.backgroundMode);
+                        document.body.style.setProperty('--danzku-project-background', settings.backgroundColor);
+                    }
+                })();
+            </script>
+        """.trimIndent()
+
+        val cleanHtml = sourceHtml
+            .replace(
+                Regex("""<style\\b[^>]*id=["']danzku-project-overrides["'][^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+                ""
+            )
+            .replace(
+                Regex("""<script\\b[^>]*id=["']danzku-project-settings["'][^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+                ""
+            )
+            .replace(
+                Regex("""<script\\b[^>]*>(?:(?!</script>).)*window.__DANZKU_PROJECT_SETTINGS__.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+                ""
+            )
+        val headClose = Regex("</head>", RegexOption.IGNORE_CASE)
+        return if (headClose.containsMatchIn(cleanHtml)) {
+            headClose.replaceFirst(cleanHtml, injected + "</head>")
+        } else {
+            injected + cleanHtml
+        }
+    }
+
     private fun updateCustomRows() {
         customSizeRow.visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
         customRatioRow.visibility = if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
