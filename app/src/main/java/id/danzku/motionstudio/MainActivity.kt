@@ -1437,7 +1437,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         renderLogScroll = ScrollView(this).apply {
             isFillViewport = true
             background = rounded(Color.rgb(5, 13, 25), 12)
-            addView(renderLogView, ScrollView.LayoutParams(-1, -2))
+            addView(renderLogView, FrameLayout.LayoutParams(-1, -2))
         }
         statusCard.addView(space(7))
         statusCard.addView(renderLogScroll, LinearLayout.LayoutParams(-1, dp(142)))
