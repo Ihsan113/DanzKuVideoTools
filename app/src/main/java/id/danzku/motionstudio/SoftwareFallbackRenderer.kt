@@ -42,23 +42,52 @@ class SoftwareFallbackRenderer(
         require(seconds in 1..30) { "Durasi harus 1–30 detik" }
         val selectedCodec = if (outputFormat == "WebM") "VP9" else codec
         val totalFrames = seconds * fps
-        val frameCapture = WebViewFrameCapture(webView)
-        val oldSize: Pair<Int, Int>
+        var gpuFrameCapture: WebViewImageReaderCapture? = null
+        var cpuFrameCapture: WebViewFrameCapture? = null
+        var oldSize: Pair<Int, Int>? = null
         try {
-            frameCapture.loadHtml(html)
-            oldSize = frameCapture.resize(width, height)
+            try {
+                val candidate = WebViewImageReaderCapture(context, width, height)
+                try {
+                    candidate.loadHtml(html)
+                    gpuFrameCapture = candidate
+                    onLog("Software frame renderer=GPU WebView + VirtualDisplay + ImageReader · CPU readback for FFmpeg")
+                } catch (gpuLoadError: Throwable) {
+                    candidate.release()
+                    throw gpuLoadError
+                }
+            } catch (gpuSetupError: Throwable) {
+                onLog("GPU ImageReader setup unavailable · using CPU WebView bitmap fallback: " + gpuSetupError.stackTraceToString())
+                val fallback = WebViewFrameCapture(webView)
+                try {
+                    fallback.loadHtml(html)
+                    oldSize = fallback.resize(width, height)
+                    cpuFrameCapture = fallback
+                } catch (cpuSetupError: Throwable) {
+                    fallback.release()
+                    throw cpuSetupError
+                }
+            }
         } catch (setupError: Throwable) {
-            frameCapture.release()
+            try { gpuFrameCapture?.release() } catch (_: Throwable) { }
+            try {
+                cpuFrameCapture?.let { capture ->
+                    oldSize?.let { capture.restoreSize(it.first, it.second) }
+                    capture.release()
+                }
+            } catch (_: Throwable) { }
             throw setupError
         }
         val bitmap = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (oom: OutOfMemoryError) {
+            try { gpuFrameCapture?.release() } catch (_: Throwable) { }
             try {
-                frameCapture.restoreSize(oldSize.first, oldSize.second)
-            } finally {
-                frameCapture.release()
-            }
+                cpuFrameCapture?.let { capture ->
+                    oldSize?.let { capture.restoreSize(it.first, it.second) }
+                    capture.release()
+                }
+            } catch (_: Throwable) { }
             throw IllegalStateException(
                 "RAM tidak cukup untuk frame software " + width + "×" + height +
                     ". Turunkan resolusi atau tutup aplikasi lain.",
@@ -95,22 +124,36 @@ class SoftwareFallbackRenderer(
 
             onLog("Frame capture started · temp=" + frameFolder.absolutePath)
             onProgress(0, "Software fallback · menyiapkan frame " + width + "×" + height)
+            val gpuCaptureActive = gpuFrameCapture != null
+            val captureModeLabel = if (gpuCaptureActive) "GPU WebView + ImageReader readback" else "CPU WebView bitmap fallback"
             var captureTotalMs = 0.0
             var captureMaxMs = 0.0
             var jsApplyTotalMs = 0.0
             var visualCommitTotalMs = 0.0
-            var bitmapDrawTotalMs = 0.0
+            var imageWaitTotalMs = 0.0
+            var bitmapCopyTotalMs = 0.0
             var jpegWriteTotalMs = 0.0
             var jpegWriteMaxMs = 0.0
+            onLog("Frame preparation path: " + captureModeLabel)
             for (index in 0 until totalFrames) {
                 val animationTime = index.toDouble() / fps * playbackSpeed
-                val capture = frameCapture.captureFrame(animationTime, bitmap)
+                val capture = if (gpuFrameCapture != null) {
+                    val metrics = gpuFrameCapture!!.captureFrame(animationTime, bitmap)
+                    metrics
+                } else {
+                    val metrics = cpuFrameCapture!!.captureFrame(animationTime, bitmap)
+                    ImageReaderCaptureMetrics(
+                        metrics.jsApplyMs, metrics.visualCommitMs, 0.0,
+                        metrics.bitmapDrawMs, metrics.totalMs
+                    )
+                }
                 captureTotalMs += capture.totalMs
                 captureMaxMs = maxOf(captureMaxMs, capture.totalMs)
                 jsApplyTotalMs += capture.jsApplyMs
                 visualCommitTotalMs += capture.visualCommitMs
-                bitmapDrawTotalMs += capture.bitmapDrawMs
-                if (index == 0) onLog("First HTML frame captured · t=" + animationTime + "s · " + String.format(Locale.US, "%.2f", capture.totalMs) + " ms")
+                imageWaitTotalMs += capture.imageWaitMs
+                bitmapCopyTotalMs += capture.bitmapCopyMs
+                if (index == 0) onLog("First HTML frame captured · path=" + captureModeLabel + " · t=" + animationTime + "s · " + String.format(Locale.US, "%.2f", capture.totalMs) + " ms")
 
                 val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ".jpg"
                 val frameFile = File(frameFolder, name)
@@ -128,11 +171,13 @@ class SoftwareFallbackRenderer(
                 if (index % maxOf(1, fps) == 0 || index == totalFrames - 1) {
                     val count = completedFrames.toDouble()
                     onLog(
-                        "Software frame prep [" + completedFrames + "/" + totalFrames + "] avg " +
+                        "Software frame prep [" + completedFrames + "/" + totalFrames + "] path=" + captureModeLabel + " avg " +
                             "capture=" + String.format(Locale.US, "%.2f", captureTotalMs / count) + " ms " +
                             "(JS=" + String.format(Locale.US, "%.2f", jsApplyTotalMs / count) + ", " +
                             "visual=" + String.format(Locale.US, "%.2f", visualCommitTotalMs / count) + ", " +
-                            "bitmap=" + String.format(Locale.US, "%.2f", bitmapDrawTotalMs / count) + ") · " +
+                            (gpuCaptureActive ? "ImageReader wait=" : "bitmap draw=") +
+                            String.format(Locale.US, "%.2f", imageWaitTotalMs / count) + " + bitmap copy=" +
+                            String.format(Locale.US, "%.2f", bitmapCopyTotalMs / count) + ") · " +
                             "JPEG+disk=" + String.format(Locale.US, "%.2f", jpegWriteTotalMs / count) + " ms · " +
                             "capture max=" + String.format(Locale.US, "%.2f", captureMaxMs) + " ms · " +
                             "JPEG max=" + String.format(Locale.US, "%.2f", jpegWriteMaxMs) + " ms"
@@ -140,7 +185,8 @@ class SoftwareFallbackRenderer(
                     val percent = (completedFrames * 60f / totalFrames).toInt()
                     onProgress(
                         percent,
-                        "Menyiapkan frame " + completedFrames + "/" + totalFrames +
+                        (gpuCaptureActive ? "GPU menyiapkan frame " : "Menyiapkan frame CPU ") +
+                            completedFrames + "/" + totalFrames +
                             " · capture " + String.format(Locale.US, "%.0f", capture.totalMs) +
                             " ms + JPEG " + String.format(Locale.US, "%.0f", jpegWriteMs) + " ms"
                     )
@@ -179,9 +225,15 @@ class SoftwareFallbackRenderer(
             frameFolder.deleteRecursively()
             bitmap.recycle()
             try {
-                frameCapture.restoreSize(oldSize.first, oldSize.second)
+                gpuFrameCapture?.release()
             } finally {
-                frameCapture.release()
+                cpuFrameCapture?.let { capture ->
+                    try {
+                        oldSize?.let { capture.restoreSize(it.first, it.second) }
+                    } finally {
+                        capture.release()
+                    }
+                }
             }
         }
     }

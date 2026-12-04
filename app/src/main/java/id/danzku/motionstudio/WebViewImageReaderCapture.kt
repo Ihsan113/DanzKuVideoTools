@@ -1,0 +1,399 @@
+package id.danzku.motionstudio
+
+import android.app.Presentation
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.ColorDrawable
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+
+internal data class ImageReaderCaptureMetrics(
+    val jsApplyMs: Double,
+    val visualCommitMs: Double,
+    val imageWaitMs: Double,
+    val bitmapCopyMs: Double,
+    val totalMs: Double
+)
+
+/**
+ * GPU-composited WebView capture for the FFmpeg software-encode path.
+ * ImageReader performs the required GPU-to-CPU pixel handoff; WebView.draw()
+ * to a Bitmap is retained as a compatibility fallback by SoftwareFallbackRenderer.
+ */
+internal class WebViewImageReaderCapture(
+    private val context: Context,
+    private val width: Int,
+    private val height: Int
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val imageThread = HandlerThread("DanzKu-Software-ImageReader").apply { start() }
+    private val imageHandler = Handler(imageThread.looper)
+    private val requestIds = AtomicLong(0L)
+    private val pending = AtomicReference<PendingFrame?>(null)
+    private val released = AtomicBoolean(false)
+    private val imageMonitor = Object()
+    private val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+
+    private var virtualDisplay: VirtualDisplay? = null
+    private var presentation: Presentation? = null
+    private var webView: WebView? = null
+    private var imageSerial = 0L
+    private var latestImage: Image? = null
+    private var readerError: Throwable? = null
+    private var paddedBuffer: ByteBuffer? = null
+
+    private data class PendingFrame(
+        val id: Long,
+        val startNs: Long = System.nanoTime(),
+        val visualLatch: CountDownLatch = CountDownLatch(1),
+        val error: AtomicReference<Throwable?> = AtomicReference(null),
+        var jsReadyNs: Long = 0L,
+        var visualReadyNs: Long = 0L,
+        var serialAtVisualReady: Long = -1L
+    )
+
+    private val bridge = RenderBridge { id, error ->
+        mainHandler.post { onFrameReady(id, error) }
+    }
+
+    init {
+        require(width > 0 && height > 0) { "Ukuran ImageReader tidak valid" }
+        try {
+            reader.setOnImageAvailableListener({ source -> onImageAvailable(source) }, imageHandler)
+            runOnMainBlocking("Membuat GPU WebView ImageReader") {
+                val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+                val density = context.resources.displayMetrics.densityDpi.coerceAtLeast(1)
+                val display = manager.createVirtualDisplay(
+                    "DanzKu-Software-GPU-Capture", width, height, density, reader.surface,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+                ) ?: throw IllegalStateException("Android tidak dapat membuat VirtualDisplay untuk frame software")
+                virtualDisplay = display
+
+                val dialog = Presentation(context, display.display)
+                dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val view = WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    setBackgroundColor(Color.TRANSPARENT)
+                    addJavascriptInterface(bridge, BRIDGE_NAME)
+                }
+                dialog.setContentView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                webView = view
+                presentation = dialog
+                dialog.window?.apply {
+                    setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                    setDimAmount(0f)
+                    clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                }
+                dialog.show()
+                dialog.window?.setLayout(width, height)
+                dialog.window?.decorView?.setBackgroundColor(Color.TRANSPARENT)
+                if (!view.isHardwareAccelerated) {
+                    throw IllegalStateException("WebView software capture tidak memperoleh hardware acceleration")
+                }
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+                )
+                view.layout(0, 0, width, height)
+            }
+        } catch (error: Throwable) {
+            release()
+            throw error
+        }
+    }
+
+    fun loadHtml(html: String, timeoutSeconds: Long = 30L) {
+        val loaded = CountDownLatch(1)
+        runOnMainBlocking("Memuat HTML GPU software") {
+            val view = webView ?: throw IllegalStateException("GPU WebView belum dibuat")
+            view.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) { loaded.countDown() }
+            }
+            view.loadDataWithBaseURL(
+                "https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null
+            )
+        }
+        if (!loaded.await(timeoutSeconds, TimeUnit.SECONDS)) {
+            throw IllegalStateException("HTML GPU software tidak selesai dimuat")
+        }
+        val visual = CountDownLatch(1)
+        runOnMainBlocking("Menunggu komposisi awal GPU software") {
+            val view = webView ?: throw IllegalStateException("GPU WebView sudah dilepas")
+            view.postVisualStateCallback(requestIds.incrementAndGet(),
+                object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) { visual.countDown() }
+                })
+        }
+        if (!visual.await(10L, TimeUnit.SECONDS)) {
+            throw IllegalStateException("Komposisi awal GPU software tidak selesai")
+        }
+    }
+
+    fun captureFrame(timeSeconds: Double, bitmap: Bitmap, timeoutSeconds: Long = 20L): ImageReaderCaptureMetrics {
+        require(timeSeconds.isFinite() && timeSeconds >= 0.0) { "Waktu frame tidak valid" }
+        require(bitmap.width == width && bitmap.height == height) { "Ukuran Bitmap tujuan tidak cocok" }
+        check(!released.get()) { "GPU ImageReader sudah dilepas" }
+        val frame = PendingFrame(requestIds.incrementAndGet())
+        check(pending.compareAndSet(null, frame)) { "GPU ImageReader masih menyiapkan frame sebelumnya" }
+        synchronized(imageMonitor) { readerError = null }
+
+        val timeLiteral = java.lang.Double.toString(timeSeconds)
+        val script = """
+            (function(t, id) {
+              try {
+                window.__DANZKU_EXPORT_CAPTURE__ = true;
+                if (typeof window.pauseDanzkuPreview === 'function') window.pauseDanzkuPreview();
+                window.__DANZKU_RENDER_TIME__ = t;
+                if (document.getAnimations) document.getAnimations({subtree:true}).forEach(function(a) {
+                  a.pause(); a.currentTime = t * 1000;
+                });
+                var originalRenderAt = typeof window.renderAt === 'function' ? window.renderAt : null;
+                var renderAtCalled = false, renderAtError = null;
+                if (originalRenderAt) window.renderAt = function(frameTime) {
+                  renderAtCalled = true;
+                  try { return originalRenderAt.call(window, frameTime); }
+                  catch (e) { renderAtError = e; throw e; }
+                };
+                try {
+                  window.dispatchEvent(new CustomEvent('danzku:frame', {detail:{time:t}}));
+                  if (originalRenderAt && !renderAtCalled) originalRenderAt.call(window, t);
+                  if (renderAtError) throw renderAtError;
+                } finally { if (originalRenderAt) window.renderAt = originalRenderAt; }
+                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, null);
+              } catch (e) {
+                var message = e && (e.stack || e.message) ? (e.stack || e.message) : String(e);
+                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, message);
+              }
+            })(TIME_VALUE, FRAME_ID);
+        """.trimIndent().replace("TIME_VALUE", timeLiteral).replace("FRAME_ID", frame.id.toString())
+
+        try {
+            mainHandler.post {
+                if (pending.get() === frame) {
+                    try {
+                        val view = webView ?: throw IllegalStateException("GPU WebView sudah dilepas")
+                        view.evaluateJavascript(script, null)
+                    } catch (error: Throwable) {
+                        finish(frame, IllegalStateException("Gagal mengatur waktu animasi GPU software", error))
+                    }
+                }
+            }
+            if (!frame.visualLatch.await(timeoutSeconds, TimeUnit.SECONDS)) {
+                throw IllegalStateException("Timeout menunggu visual state GPU software pada " + timeSeconds + "s")
+            }
+            frame.error.get()?.let { throw it }
+            if (frame.serialAtVisualReady < 0L) throw IllegalStateException("Serial ImageReader tidak tersedia")
+
+            val waitStart = System.nanoTime()
+            val image = awaitImageAfter(frame.serialAtVisualReady, timeoutSeconds)
+            val imageWaitMs = (System.nanoTime() - waitStart) / 1_000_000.0
+            val copyStart = System.nanoTime()
+            try { copyImageToBitmap(image, bitmap) } finally { image.close() }
+            val copyMs = (System.nanoTime() - copyStart) / 1_000_000.0
+            val js = frame.jsReadyNs.takeIf { it > 0L } ?: frame.startNs
+            val visual = frame.visualReadyNs.takeIf { it > 0L } ?: js
+            val end = System.nanoTime()
+            return ImageReaderCaptureMetrics(
+                ((js - frame.startNs).coerceAtLeast(0L)) / 1_000_000.0,
+                ((visual - js).coerceAtLeast(0L)) / 1_000_000.0,
+                imageWaitMs,
+                copyMs,
+                ((end - frame.startNs).coerceAtLeast(0L)) / 1_000_000.0
+            )
+        } finally {
+            pending.compareAndSet(frame, null)
+        }
+    }
+
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        synchronized(imageMonitor) {
+            try { latestImage?.close() } catch (_: Throwable) { }
+            latestImage = null
+            imageMonitor.notifyAll()
+        }
+        try { reader.setOnImageAvailableListener(null, null) } catch (_: Throwable) { }
+        try {
+            runOnMainBlocking("Melepas GPU WebView ImageReader") {
+                val view = webView
+                if (view != null) {
+                    try { view.stopLoading() } catch (_: Throwable) { }
+                    try { view.removeJavascriptInterface(BRIDGE_NAME) } catch (_: Throwable) { }
+                    try { (view.parent as? ViewGroup)?.removeView(view) } catch (_: Throwable) { }
+                    try { view.destroy() } catch (_: Throwable) { }
+                    webView = null
+                }
+                try { presentation?.dismiss() } catch (_: Throwable) { }
+                presentation = null
+                try { virtualDisplay?.release() } catch (_: Throwable) { }
+                virtualDisplay = null
+            }
+        } catch (_: Throwable) {
+            // Cleanup must not replace the original export error.
+        } finally {
+            try { reader.close() } catch (_: Throwable) { }
+            try { imageThread.quitSafely() } catch (_: Throwable) { }
+        }
+    }
+
+    private fun onImageAvailable(source: ImageReader) {
+        val image = try { source.acquireLatestImage() } catch (error: Throwable) {
+            synchronized(imageMonitor) {
+                readerError = error
+                imageMonitor.notifyAll()
+            }
+            return
+        } ?: return
+        synchronized(imageMonitor) {
+            if (released.get()) image.close() else {
+                try { latestImage?.close() } catch (_: Throwable) { }
+                latestImage = image
+                imageSerial++
+                imageMonitor.notifyAll()
+            }
+        }
+    }
+
+    private fun awaitImageAfter(serial: Long, timeoutSeconds: Long): Image {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+        synchronized(imageMonitor) {
+            while (imageSerial <= serial) {
+                readerError?.let { throw IllegalStateException("ImageReader gagal menerima frame GPU", it) }
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) throw IllegalStateException("Timeout menunggu frame ImageReader baru")
+                TimeUnit.NANOSECONDS.timedWait(imageMonitor, remaining)
+            }
+            val image = latestImage ?: throw IllegalStateException("ImageReader melaporkan frame kosong")
+            latestImage = null
+            return image
+        }
+    }
+
+    private fun copyImageToBitmap(image: Image, bitmap: Bitmap) {
+        if (image.format != PixelFormat.RGBA_8888) {
+            throw IllegalStateException("Format ImageReader tidak didukung: " + image.format)
+        }
+        val plane = image.planes.firstOrNull() ?: throw IllegalStateException("Plane piksel ImageReader kosong")
+        val crop = image.cropRect
+        if (crop.width() != width || crop.height() != height) {
+            throw IllegalStateException("Ukuran crop ImageReader berubah")
+        }
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        if (pixelStride < 4 || rowStride < crop.left * pixelStride + width * pixelStride) {
+            throw IllegalStateException("Stride ImageReader tidak valid")
+        }
+        val source = plane.buffer.duplicate()
+        val base = source.position() + crop.top * rowStride + crop.left * pixelStride
+        if (pixelStride == 4 && crop.left == 0 && crop.top == 0 && rowStride == width * 4) {
+            val bytes = width * height * 4
+            if (base + bytes > source.limit()) throw IllegalStateException("Buffer ImageReader terlalu kecil")
+            source.position(base)
+            source.limit(base + bytes)
+            bitmap.copyPixelsFromBuffer(source)
+            return
+        }
+        val bytesLong = width.toLong() * height.toLong() * 4L
+        if (bytesLong > Int.MAX_VALUE) throw IllegalStateException("Frame terlalu besar untuk buffer CPU")
+        var compact = paddedBuffer
+        if (compact == null || compact.capacity() < bytesLong.toInt()) {
+            compact = ByteBuffer.allocateDirect(bytesLong.toInt())
+            paddedBuffer = compact
+        }
+        compact.clear()
+        for (y in 0 until height) {
+            val row = base + y * rowStride
+            for (x in 0 until width) {
+                val offset = row + x * pixelStride
+                compact.put(source.get(offset))
+                compact.put(source.get(offset + 1))
+                compact.put(source.get(offset + 2))
+                compact.put(source.get(offset + 3))
+            }
+        }
+        compact.flip()
+        bitmap.copyPixelsFromBuffer(compact)
+    }
+
+    private fun onFrameReady(id: Long, message: String?) {
+        val frame = pending.get() ?: return
+        if (frame.id != id) return
+        frame.jsReadyNs = System.nanoTime()
+        if (!message.isNullOrBlank()) {
+            finish(frame, IllegalStateException("JavaScript gagal merender frame GPU: " + message.take(500)))
+            return
+        }
+        try {
+            val view = webView ?: throw IllegalStateException("GPU WebView sudah dilepas")
+            view.postVisualStateCallback(id, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (pending.get() !== frame) return
+                    frame.visualReadyNs = System.nanoTime()
+                    synchronized(imageMonitor) { frame.serialAtVisualReady = imageSerial }
+                    frame.visualLatch.countDown()
+                }
+            })
+        } catch (error: Throwable) {
+            finish(frame, IllegalStateException("GPU WebView gagal menyelesaikan visual state", error))
+        }
+    }
+
+    private fun finish(frame: PendingFrame, error: Throwable?) {
+        if (pending.compareAndSet(frame, null)) {
+            frame.error.set(error)
+            frame.visualLatch.countDown()
+        }
+    }
+
+    private fun runOnMainBlocking(operation: String, action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+            return
+        }
+        val latch = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>(null)
+        mainHandler.post {
+            try { action() } catch (error: Throwable) { failure.set(error) }
+            finally { latch.countDown() }
+        }
+        if (!latch.await(15L, TimeUnit.SECONDS)) throw IllegalStateException("Timeout: " + operation)
+        failure.get()?.let { throw IllegalStateException(operation + " gagal", it) }
+    }
+
+    private class RenderBridge(private val onReady: (Long, String?) -> Unit) {
+        @JavascriptInterface
+        fun onFrameReady(requestId: Long, error: String?) { onReady(requestId, error) }
+    }
+
+    private companion object {
+        const val BRIDGE_NAME = "__DANZKU_NATIVE_RENDER__"
+    }
+}
