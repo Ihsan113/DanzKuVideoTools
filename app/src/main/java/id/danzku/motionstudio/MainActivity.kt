@@ -2080,6 +2080,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     }
 
     private fun buildResponsivePrompt(templateName: String, customIdea: String = ""): String {
+        saveProjectSettings()
+        val settings = projectSettings
+        val projectJson = settings.toJson().toString()
+        val selectedDuration = settings.durationSeconds
+        val selectedBackground = settings.backgroundMode + " · " + settings.backgroundColor
+        val selectedPlaybackSpeed = settings.playbackSpeed.toString() + "×"
         val selectedTarget = try {
             val size = resolveSize()
             size.first.toString() + "×" + size.second + " px"
@@ -2111,14 +2117,34 @@ $brief
 USER'S ADDITIONAL IDEA
 ${if (customIdea.isBlank()) "No additional custom idea supplied." else customIdea}
 
-CURRENT EXPORT TARGET
-- Current resolution: $selectedTarget
-- Current aspect ratio: $selectedRatio
-- Current frame rate: $selectedFrameRate
-- The current target is only the starting preview. The same HTML must remain visually balanced at 720p, 1080p, 1440p/2K, 2160p/4K, portrait 9:16, square 1:1, 4:5, ultrawide 21:9, and custom dimensions.
+CURRENT PROJECT SETTINGS — MATCH THESE EXACTLY
+- Resolution: $selectedTarget
+- Aspect ratio: ${settings.aspectRatio}
+- Duration: $selectedDuration seconds
+- Playback speed: $selectedPlaybackSpeed
+- Background mode: $selectedBackground
+- Export frame rate: $selectedFrameRate
+- Keep every value editable through the DanzKu Motion Project metadata below. The current values are defaults, not hardcoded constraints.
+
+DANZKU PROJECT FORMAT — REQUIRED
+Embed this exact project metadata structure in the HTML head. Preserve the schema name and version. The app reads it when importing HTML and restores the Editor controls.
+
+<script type="application/json" id="danzku-project-settings">
+$projectJson
+</script>
+
+The page must expose a single main scene container with id="danzku-stage". Use CSS variable `--danzku-project-background` for its background. The app may override the selected project background through this variable. Keep the body and stage transparent when Background mode is Original. For Solid or Green Screen mode, use the variable and do not hardcode another opaque root background over it.
 
 DELIVERABLE
-Return one complete, self-contained HTML document with inline CSS and JavaScript. Do not return explanations, markdown fences, external build steps, or multiple files.
+Return one complete, self-contained HTML document with inline CSS and JavaScript. Do not return explanations, markdown fences, external build steps, multiple files, or a separate JSON file.
+
+PROJECT EDITABILITY RULES — MUST FOLLOW
+1. Add a single root scene element with id="danzku-stage".
+2. Store the project metadata exactly in a script element with id="danzku-project-settings" and type="application/json". The JSON must use schema "danzku-motion-project" and version 1.
+3. Use `var(--danzku-project-background)` as the editable background value. Do not hardcode a competing opaque background on body or the scene root.
+4. When background mode is Green Screen, make the stage background a perfectly flat, solid color with no gradient, texture, shadows, or animated background; scene objects and typography remain layered above it.
+5. Make the scene duration compatible with the supplied $selectedDuration seconds and playback speed $selectedPlaybackSpeed. The Editor may later change these values without requiring the artwork layout to be rebuilt.
+6. Preserve the metadata when editing or returning the HTML. Do not rename the script id or schema.
 
 RESPONSIVE CANVAS RULES — MUST FOLLOW
 1. The animation stage must always fill the browser viewport: html, body and the root stage use width:100%; height:100%; margin:0; overflow:hidden. Do not hardcode a 1920×1080 page size or assume the viewport is 16:9.
