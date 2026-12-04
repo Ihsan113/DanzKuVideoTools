@@ -141,8 +141,11 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         val frame = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (oom: OutOfMemoryError) {
-            frameCapture.restoreSize(oldSize.first, oldSize.second)
-            frameCapture.release()
+            try {
+                frameCapture.restoreSize(oldSize.first, oldSize.second)
+            } finally {
+                frameCapture.release()
+            }
             throw IllegalStateException("RAM tidak cukup untuk frame " + width + "×" + height + ". Tutup aplikasi lain atau turunkan resolusi.", oom)
         }
 
@@ -218,8 +221,11 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             try { if (muxerStarted) muxer?.stop() } catch (_: Throwable) { }
             try { muxer?.release() } catch (_: Throwable) { }
             frame.recycle()
-            frameCapture.restoreSize(oldSize.first, oldSize.second)
-            frameCapture.release()
+            try {
+                frameCapture.restoreSize(oldSize.first, oldSize.second)
+            } finally {
+                frameCapture.release()
+            }
         }
     }
 
