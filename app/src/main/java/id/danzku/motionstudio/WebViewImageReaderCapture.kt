@@ -98,6 +98,13 @@ internal class WebViewImageReaderCapture(
 
                 val dialog = Presentation(context, display.display)
                 dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val exportWindow = dialog.window
+                    ?: throw IllegalStateException("Window GPU ImageReader tidak tersedia")
+                // Request GPU acceleration on this Presentation Window before setContentView.
+                exportWindow.setFlags(
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                )
                 val view = WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
