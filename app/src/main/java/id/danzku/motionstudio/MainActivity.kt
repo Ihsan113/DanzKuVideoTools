@@ -233,7 +233,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         brand.addView(label("DANZKU", 10, cyan, true))
         brand.addView(label("Motion Studio", 20, textPrimary, true))
         topBar.addView(brand)
-        val version = label("v0.9.7", 10, textSecondary, true)
+        val version = label("v0.9.8", 10, textSecondary, true)
         topBar.addView(version)
         root.addView(topBar)
 
@@ -389,8 +389,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         previewHeader.addView(label("Canvas preview", 15, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
         previewRatioBadge = label("16:9", 10, cyan, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-            background = rounded(Color.rgb(19, 54, 70), 10)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(14, 42, 58))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(34, 108, 138))
+            }
         }
         previewHeader.addView(previewRatioBadge)
         previewHeader.addView(spaceWidth(8))
@@ -442,6 +446,30 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             previewViewport,
             FrameLayout.LayoutParams(dp(320), dp(180), Gravity.CENTER)
         )
+        val hudReticle = object : View(this) {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(120, 34, 211, 238)
+                strokeWidth = dp(1).toFloat()
+                style = android.graphics.Paint.Style.STROKE
+            }
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val pad = dp(10).toFloat()
+                val len = dp(14).toFloat()
+                val w = width.toFloat()
+                val h = height.toFloat()
+                if (w <= pad * 2 || h <= pad * 2) return
+                canvas.drawLine(pad, pad, pad + len, pad, paint)
+                canvas.drawLine(pad, pad, pad, pad + len, paint)
+                canvas.drawLine(w - pad - len, pad, w - pad, pad, paint)
+                canvas.drawLine(w - pad, pad, w - pad, pad + len, paint)
+                canvas.drawLine(pad, h - pad, pad + len, h - pad, paint)
+                canvas.drawLine(pad, h - pad - len, pad, h - pad, paint)
+                canvas.drawLine(w - pad - len, h - pad, w - pad, h - pad, paint)
+                canvas.drawLine(w - pad, h - pad - len, w - pad, h - pad, paint)
+            }
+        }
+        previewStage.addView(hudReticle, FrameLayout.LayoutParams(-1, -1))
         previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(238)))
         previewStage.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
@@ -453,7 +481,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         val timeRow = horizontal()
         timeRow.addView(label("Timeline preview", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        timelineLabel = label(formatTime(0) + " / " + formatTime(getDurationSeconds() * 1000), 11, cyan, true)
+        timelineLabel = label(formatTime(0) + " / " + formatTime(getDurationSeconds() * 1000), 11, cyan, true).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = rounded(Color.rgb(12, 34, 48), 8)
+        }
         timeRow.addView(timelineLabel)
         previewCard.addView(timeRow)
         timeline = android.widget.SeekBar(this).apply {
@@ -1349,10 +1381,20 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         ))
         content.addView(space(10))
 
-        val summaryCard = card()
-        summaryCard.addView(sectionTitle("Kanvas aktif", "DARI EDITOR"))
-        summaryCard.addView(space(4))
-        exportProjectSummary = label("", 12, cyan, true)
+        val summaryCard = card().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(12, 36, 54), Color.rgb(10, 23, 38))
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(34, 96, 126))
+            }
+        }
+        summaryCard.addView(sectionTitle("Kanvas aktif", "HUD MONITOR"))
+        summaryCard.addView(space(6))
+        exportProjectSummary = label("", 12, cyan, true).apply {
+            typeface = Typeface.MONOSPACE
+        }
         summaryCard.addView(exportProjectSummary)
         updateExportProjectSummary()
         content.addView(summaryCard)
@@ -1462,7 +1504,15 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val statusCard = card()
         val statusHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
         statusHeader.addView(sectionTitle("Status render", "LOCAL"), LinearLayout.LayoutParams(0, -2, 1f))
-        renderPercentLabel = label("0%", 15, cyan, true)
+        renderPercentLabel = label("0%", 14, cyan, true).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(14, 42, 58))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(34, 108, 138))
+            }
+        }
         statusHeader.addView(renderPercentLabel)
         statusCard.addView(statusHeader)
         status = label("Siap · Pengaturan kanvas mengikuti Editor.", 12, textPrimary, false)
@@ -1555,7 +1605,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val app = card()
         app.addView(label("Aplikasi", 15, textPrimary, true))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.9.7")
+        infoRow(app, "Versi", "0.9.8")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2771,7 +2821,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                     "(function(){var s=!!document.getElementById('danzku-stage');var r=typeof window.renderAt==='function';return JSON.stringify({stage:s,renderAt:r});})();"
                 ) { raw ->
                     try {
-                        val cleaned = raw?.trim()?.removeSurrounding(""")?.replace("\\"", """) ?: ""
+                        val cleaned = raw?.trim()?.removeSurrounding("\"")?.replace("\\"", "\"") ?: ""
                         if (cleaned.startsWith("{")) {
                             val obj = org.json.JSONObject(cleaned)
                             val hasStage = obj.optBoolean("stage", false)
@@ -3148,39 +3198,39 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         if (!lower.contains("<html") && !lower.contains("<body") && !lower.contains("<div") && !lower.contains("<svg") && !lower.contains("<canvas")) {
             issues.add("Struktur tag HTML tidak ditemukan.")
         }
-        if (!Regex("id\s*=\s*["']danzku-stage["']", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
-            issues.add("Wadah utama id="danzku-stage" belum ada.")
+        if (!Regex("""id\s*=\s*["']danzku-stage["']""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
+            issues.add("""Wadah utama id="danzku-stage" belum ada.""")
         }
         val settingsMatch = Regex(
-            "<script\b[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>(.*?)</script>",
+            """<script\b[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>(.*?)</script>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         ).find(trimmed)
         if (settingsMatch == null) {
-            issues.add("Metadata <script id="danzku-project-settings" type="application/json"> belum ada.")
+            issues.add("""Metadata <script id="danzku-project-settings" type="application/json"> belum ada.""")
         } else {
             try {
                 val obj = org.json.JSONObject(settingsMatch.groupValues[1].trim())
                 if (obj.optString("schema") != "danzku-motion-project") {
-                    issues.add("Schema pada danzku-project-settings harus "danzku-motion-project".")
+                    issues.add("""Schema pada danzku-project-settings harus "danzku-motion-project".""")
                 }
             } catch (_: Throwable) {
                 issues.add("JSON di dalam danzku-project-settings tidak valid.")
             }
         }
-        val scriptOpens = Regex("<script\b", RegexOption.IGNORE_CASE).findAll(trimmed).count()
-        val scriptCloses = Regex("</script>", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val scriptOpens = Regex("""<script\b""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val scriptCloses = Regex("""</script>""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         if (scriptOpens != scriptCloses) {
             issues.add("Tag <script> tidak seimbang (buka=$scriptOpens, tutup=$scriptCloses).")
         }
-        val styleOpens = Regex("<style\b", RegexOption.IGNORE_CASE).findAll(trimmed).count()
-        val styleCloses = Regex("</style>", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val styleOpens = Regex("""<style\b""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val styleCloses = Regex("""</style>""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         if (styleOpens != styleCloses) {
             issues.add("Tag <style> tidak seimbang (buka=$styleOpens, tutup=$styleCloses).")
         }
         val hasRenderAt = trimmed.contains("renderAt")
         val hasFrameEvent = trimmed.contains("danzku:frame")
         if (!hasRenderAt && !hasFrameEvent) {
-            issues.add("Fungsi window.renderAt(timeSeconds) atau listener "danzku:frame" tidak ditemukan; animasi tidak akan bergerak saat preview/ekspor.")
+            issues.add("""Fungsi window.renderAt(timeSeconds) atau listener "danzku:frame" tidak ditemukan; animasi tidak akan bergerak saat preview/ekspor.""")
         }
         if (trimmed.contains("setInterval(")) {
             issues.add("Terdeteksi setInterval(); gunakan renderAt(timeSeconds) deterministik agar animasi tidak patah/diam.")
@@ -3213,14 +3263,14 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.9.7 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.9.8 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
             appendLine()
             appendLine("Syarat wajib:")
-            appendLine("- Sertakan id="danzku-stage" dan metadata <script type="application/json" id="danzku-project-settings">.")
-            appendLine("- Ekspos window.renderAt(timeSeconds) yang sinkron dan dengarkan event "danzku:frame".")
+            appendLine("""- Sertakan id="danzku-stage" dan metadata <script type="application/json" id="danzku-project-settings">.""")
+            appendLine("""- Ekspos window.renderAt(timeSeconds) yang sinkron dan dengarkan event "danzku:frame".""")
             appendLine("- Pastikan tidak ada syntax/runtime JavaScript error dan semua tag tertutup rapi.")
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
@@ -3232,7 +3282,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.9.7 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.9.8 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
