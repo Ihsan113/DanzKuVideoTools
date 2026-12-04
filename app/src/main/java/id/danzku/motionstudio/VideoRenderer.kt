@@ -41,6 +41,9 @@ data class RenderResult(
     val fallbackReason: String? = null
 )
 
+private class HardwareEncoderSetupException(cause: Throwable) :
+    IllegalStateException("Hardware encoder gagal saat inisialisasi", cause)
+
 class VideoRenderer(private val context: Context, private val webView: WebView) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -73,15 +76,16 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 return renderHardware(
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed, onProgress
                 )
-            } catch (hardwareError: Throwable) {
+            } catch (setupError: HardwareEncoderSetupException) {
+                val reason = setupError.cause?.message ?: setupError.message ?: "Konfigurasi encoder tidak didukung"
                 onProgress(
                     0,
-                    "Hardware menolak " + width + "×" + height + " · fallback " +
+                    "Hardware tidak dapat diinisialisasi · mulai software fallback " +
                         codec + " CPU " + encodePreset
                 )
                 return SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, cpuThreads, hardwareError.message, onProgress
+                    playbackSpeed, encodePreset, cpuThreads, reason, onProgress
                 )
             }
         }
@@ -122,7 +126,11 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         val output = File(context.cacheDir, "danzku-" + System.currentTimeMillis() + ".mp4")
 
         try {
-            val encoder = createSurfaceEncoder(width, height, fps, bitrate, mime)
+            val encoder = try {
+                createSurfaceEncoder(width, height, fps, bitrate, mime)
+            } catch (setupError: Throwable) {
+                throw HardwareEncoderSetupException(setupError)
+            }
             codec = encoder.codec
             inputSurface = encoder.surface
             codecStarted = true
@@ -140,10 +148,12 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 trackIndex = state.track
                 muxerStarted = state.started
                 if (index % maxOf(1, fps / 2) == 0 || index == totalFrames - 1) {
-                    onProgress(((index + 1) * 100f / totalFrames).toInt(), encoder.info.name)
+                    val framePercent = ((index + 1) * 94f / totalFrames).toInt().coerceIn(1, 94)
+                    onProgress(framePercent, "Hardware frame " + (index + 1) + "/" + totalFrames + " · " + encoder.info.name)
                 }
             }
 
+            onProgress(95, "Semua frame terkirim · finalisasi hardware encoder")
             codec.signalEndOfInputStream()
             var eos = false
             var idle = 0
@@ -154,8 +164,16 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 eos = state.eos
                 if (!eos) idle++
             }
-            if (!eos) throw IllegalStateException("Encoder tidak mengirim tanda akhir video")
-            if (!muxerStarted || trackIndex < 0) throw IllegalStateException("Encoder tidak menghasilkan track MP4")
+            if (!eos) throw IllegalStateException("Encoder hardware tidak mengirim tanda akhir video")
+            if (!muxerStarted || trackIndex < 0) throw IllegalStateException("Encoder hardware tidak menghasilkan track MP4")
+
+            onProgress(98, "Menutup file MP4 hardware")
+            muxer.stop()
+            muxerStarted = false
+            if (!output.exists() || output.length() < 1024L) {
+                throw IllegalStateException("MP4 hardware tidak valid setelah finalisasi")
+            }
+            onProgress(100, "Render hardware selesai · MP4 terverifikasi")
             return RenderResult(output, encoder.info.name, encoder.hardware, width, height, fps, bitrate, "MP4", playbackSpeed)
         } catch (t: Throwable) {
             output.delete()
