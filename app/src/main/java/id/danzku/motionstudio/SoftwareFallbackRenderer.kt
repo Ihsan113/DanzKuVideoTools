@@ -2,14 +2,11 @@ package id.danzku.motionstudio
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.view.View
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegSession
 import com.arthenica.ffmpegkit.ReturnCode
@@ -48,12 +45,20 @@ class SoftwareFallbackRenderer(
         require(seconds in 1..30) { "Durasi harus 1–30 detik" }
         val selectedCodec = if (outputFormat == "WebM") "VP9" else codec
         val totalFrames = seconds * fps
-        waitForHtml(html)
-        val oldSize = resizeWebView(width, height)
+        val frameCapture = WebViewFrameCapture(webView)
+        val oldSize: Pair<Int, Int>
+        try {
+            frameCapture.loadHtml(html)
+            oldSize = frameCapture.resize(width, height)
+        } catch (setupError: Throwable) {
+            frameCapture.release()
+            throw setupError
+        }
         val bitmap = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (oom: OutOfMemoryError) {
-            restoreWebView(oldSize.first, oldSize.second)
+            frameCapture.restoreSize(oldSize.first, oldSize.second)
+            frameCapture.release()
             throw IllegalStateException(
                 "RAM tidak cukup untuk frame software " + width + "×" + height +
                     ". Turunkan resolusi atau tutup aplikasi lain.",
@@ -89,8 +94,7 @@ class SoftwareFallbackRenderer(
             onProgress(0, "Software fallback · menyiapkan frame " + width + "×" + height)
             for (index in 0 until totalFrames) {
                 val animationTime = index.toDouble() / fps * playbackSpeed
-                seekAnimation(animationTime)
-                captureFrame(bitmap)
+                frameCapture.captureFrame(animationTime, bitmap)
                 val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ".jpg"
                 val frameFile = File(frameFolder, name)
                 FileOutputStream(frameFile).use { stream ->
@@ -134,7 +138,8 @@ class SoftwareFallbackRenderer(
         } finally {
             frameFolder.deleteRecursively()
             bitmap.recycle()
-            restoreWebView(oldSize.first, oldSize.second)
+            frameCapture.restoreSize(oldSize.first, oldSize.second)
+            frameCapture.release()
         }
     }
 
@@ -256,88 +261,4 @@ class SoftwareFallbackRenderer(
         return encoder + " · " + threadLabel
     }
 
-    private fun waitForHtml(html: String) {
-        val latch = CountDownLatch(1)
-        main.post {
-            webView.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    latch.countDown()
-                }
-            }
-            webView.loadDataWithBaseURL(
-                "https://appassets.androidplatform.net/",
-                html,
-                "text/html",
-                "UTF-8",
-                null
-            )
-        }
-        if (!latch.await(30, TimeUnit.SECONDS)) {
-            throw IllegalStateException("HTML tidak selesai dimuat dalam 30 detik")
-        }
-        Thread.sleep(300)
-    }
-
-    private fun resizeWebView(width: Int, height: Int): Pair<Int, Int> {
-        val old = AtomicReference<Pair<Int, Int>?>(null)
-        val latch = CountDownLatch(1)
-        main.post {
-            old.set(webView.width.coerceAtLeast(1) to webView.height.coerceAtLeast(1))
-            webView.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            )
-            webView.layout(0, 0, width, height)
-            latch.countDown()
-        }
-        if (!latch.await(10, TimeUnit.SECONDS)) throw IllegalStateException("WebView gagal diukur")
-        return old.get() ?: throw IllegalStateException("Ukuran WebView tidak tersedia")
-    }
-
-    private fun restoreWebView(width: Int, height: Int) {
-        val latch = CountDownLatch(1)
-        main.post {
-            webView.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            )
-            webView.layout(0, 0, width, height)
-            latch.countDown()
-        }
-        latch.await(5, TimeUnit.SECONDS)
-    }
-
-    private fun seekAnimation(time: Double) {
-        val latch = CountDownLatch(1)
-        main.post {
-            try {
-                val script =
-                    "(function(t){try{document.getAnimations({subtree:true}).forEach(function(a){try{a.pause();a.currentTime=t*1000;}catch(e){}});" +
-                    "window.__DANZKU_RENDER_TIME__=t;window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));" +
-                    "}catch(e){}return true;})(" + time + ");"
-                webView.evaluateJavascript(script) { latch.countDown() }
-            } catch (_: Throwable) {
-                latch.countDown()
-            }
-        }
-        if (!latch.await(5, TimeUnit.SECONDS)) throw IllegalStateException("Timeout mengatur animasi HTML")
-    }
-
-    private fun captureFrame(bitmap: Bitmap) {
-        val latch = CountDownLatch(1)
-        val error = AtomicReference<Throwable?>(null)
-        val canvas = Canvas(bitmap)
-        main.post {
-            try {
-                canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
-                webView.draw(canvas)
-            } catch (t: Throwable) {
-                error.set(t)
-            } finally {
-                latch.countDown()
-            }
-        }
-        if (!latch.await(20, TimeUnit.SECONDS)) throw IllegalStateException("Timeout mengambil frame HTML")
-        error.get()?.let { throw IllegalStateException("Gagal menggambar frame HTML", it) }
-    }
 }
