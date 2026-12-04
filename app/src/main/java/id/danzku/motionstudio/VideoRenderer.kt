@@ -13,6 +13,7 @@ import android.opengl.GLES11Ext
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.view.Surface
 import android.webkit.WebView
@@ -494,6 +495,7 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
     private val frameAvailable = frameLock.newCondition()
     private var frameSerial = 0L
     private var lastFrameAvailableAtNs = 0L
+    private var frameCallbackThread: HandlerThread? = null
 
     init {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -552,6 +554,14 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
 
         sourceTexture = SurfaceTexture(sourceTextureId)
         sourceTexture.setDefaultBufferSize(width, height)
+        captureSurface = Surface(sourceTexture)
+
+        // SurfaceTexture only needs its callback to signal the render worker;
+        // it must not depend on UI/main-thread scheduling. updateTexImage() remains
+        // exclusively on the EGL render thread where this texture context is current.
+        val callbackThread = HandlerThread("DanzKu-SurfaceTexture-Callback")
+        callbackThread.start()
+        frameCallbackThread = callbackThread
         sourceTexture.setOnFrameAvailableListener(
             {
                 frameLock.withLock {
@@ -560,9 +570,8 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
                     frameAvailable.signalAll()
                 }
             },
-            Handler(Looper.getMainLooper())
+            Handler(callbackThread.looper)
         )
-        captureSurface = Surface(sourceTexture)
         GLES20.glViewport(0, 0, width, height)
     }
 
@@ -630,6 +639,8 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
     fun release() {
         if (display != EGL14.EGL_NO_DISPLAY) {
             try { sourceTexture.setOnFrameAvailableListener(null) } catch (_: Throwable) { }
+            try { frameCallbackThread?.quitSafely() } catch (_: Throwable) { }
+            frameCallbackThread = null
             try { captureSurface.release() } catch (_: Throwable) { }
             try { sourceTexture.release() } catch (_: Throwable) { }
             try { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) } catch (_: Throwable) { }
