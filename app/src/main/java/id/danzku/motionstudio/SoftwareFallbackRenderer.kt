@@ -35,6 +35,7 @@ class SoftwareFallbackRenderer(
         encodePreset: String,
         cpuThreads: Int,
         fallbackReason: String?,
+        onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
     ): RenderResult {
         require(seconds in 1..30) { "Durasi harus 1–30 detik" }
@@ -79,6 +80,8 @@ class SoftwareFallbackRenderer(
         )
 
         try {
+            onLog("Software render start · $width×$height · $fps FPS · $totalFrames frames")
+            onLog("Fallback reason: " + (fallbackReason ?: "software selected"))
             if (!frameFolder.mkdirs()) throw IllegalStateException("Tidak bisa membuat folder frame sementara")
             val estimatedBytes = width.toLong() * height.toLong() * totalFrames.toLong() / 5L
             val availableBytes = StatFs(context.cacheDir.absolutePath).availableBytes
@@ -89,10 +92,12 @@ class SoftwareFallbackRenderer(
                 )
             }
 
+            onLog("Frame capture started · temp=" + frameFolder.absolutePath)
             onProgress(0, "Software fallback · menyiapkan frame " + width + "×" + height)
             for (index in 0 until totalFrames) {
                 val animationTime = index.toDouble() / fps * playbackSpeed
                 frameCapture.captureFrame(animationTime, bitmap)
+                if (index == 0) onLog("First HTML frame captured · t=" + animationTime + "s")
                 val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ".jpg"
                 val frameFile = File(frameFolder, name)
                 FileOutputStream(frameFile).use { stream ->
@@ -110,8 +115,9 @@ class SoftwareFallbackRenderer(
                 frameFolder, output, fps, totalFrames, selectedCodec,
                 bitrate, outputFormat, encodePreset, cpuThreads
             )
+            onLog("FFmpeg command: " + args.joinToString(" "))
             onProgress(61, "Encoding " + encoderName(selectedCodec, encodePreset, cpuThreads) + " di CPU")
-            executeEncode(args, totalFrames, onProgress)
+            executeEncode(args, totalFrames, onLog, onProgress)
 
             if (!output.exists() || output.length() < 1024L) {
                 throw IllegalStateException("FFmpeg tidak menghasilkan video yang valid")
@@ -214,6 +220,7 @@ class SoftwareFallbackRenderer(
     private fun executeEncode(
         arguments: Array<String>,
         totalFrames: Int,
+        onLog: (String) -> Unit,
         onProgress: (Int, String) -> Unit
     ) {
         val done = CountDownLatch(1)
@@ -228,7 +235,10 @@ class SoftwareFallbackRenderer(
             },
             { log ->
                 val message = log.message
-                if (!message.isNullOrBlank()) lastLog.set(message)
+                if (!message.isNullOrBlank()) {
+                    lastLog.set(message)
+                    onLog(message.trimEnd())
+                }
             },
             { statistics ->
                 val frames = statistics.videoFrameNumber.toInt()
@@ -243,12 +253,15 @@ class SoftwareFallbackRenderer(
         }
 
         val finished = result.get() ?: throw IllegalStateException("FFmpeg tidak mengembalikan hasil sesi")
+        onLog("FFmpeg return code: " + finished.returnCode)
+        onLog("FFmpeg session id: " + finished.sessionId)
         if (!ReturnCode.isSuccess(finished.returnCode)) {
             val detail = finished.failStackTrace ?: lastLog.get()
             throw IllegalStateException(
                 "Software encoder gagal (return code " + finished.returnCode + "). " + detail.take(420)
             )
         }
+        onLog("FFmpeg encoding finished; validating output file")
         onProgress(99, "Encoding selesai · memverifikasi file output")
     }
 
