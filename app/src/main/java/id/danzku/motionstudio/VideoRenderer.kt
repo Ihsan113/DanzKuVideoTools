@@ -12,17 +12,12 @@ import android.opengl.EGLExt
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.view.Surface
-import android.view.View
 import android.webkit.WebView
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 data class RenderResult(
     val file: File,
@@ -47,8 +42,6 @@ private class HardwareRenderFailureException(cause: Throwable) :
     )
 
 class VideoRenderer(private val context: Context, private val webView: WebView) {
-    private val main = Handler(Looper.getMainLooper())
-
     fun render(
         html: String,
         width: Int,
