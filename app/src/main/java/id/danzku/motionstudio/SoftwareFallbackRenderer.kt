@@ -2,10 +2,7 @@ package id.danzku.motionstudio
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.os.Handler
-import android.os.Looper
 import android.os.StatFs
-import android.view.View
 import android.webkit.WebView
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegSession
@@ -25,8 +22,6 @@ class SoftwareFallbackRenderer(
     private val context: Context,
     private val webView: WebView
 ) {
-    private val main = Handler(Looper.getMainLooper())
-
     fun render(
         html: String,
         width: Int,
