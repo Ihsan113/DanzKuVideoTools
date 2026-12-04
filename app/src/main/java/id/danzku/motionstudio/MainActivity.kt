@@ -868,34 +868,6 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         ))
         content.addView(space(13))
 
-        val presetCard = card()
-        presetCard.addView(sectionTitle("Preset encoding", "ONE TAP"))
-        presetCard.addView(space(9))
-        val presetRow = horizontal()
-        presetRow.addView(presetTile("Fast", "Ultrafast", "Render cepat", R.drawable.ic_zap) {
-            selectedRenderSpeed = "Fast"
-            setChoice("renderSpeed", selectedRenderSpeed)
-            refreshPresetSelection()
-            toast("Preset encoding Fast diterapkan")
-        }, LinearLayout.LayoutParams(0, dp(102), 1f))
-        presetRow.addView(spaceWidth(8))
-        presetRow.addView(presetTile("Balanced", "Veryfast", "Seimbang", R.drawable.ic_gauge) {
-            selectedRenderSpeed = "Balanced"
-            setChoice("renderSpeed", selectedRenderSpeed)
-            refreshPresetSelection()
-            toast("Preset encoding Balanced diterapkan")
-        }, LinearLayout.LayoutParams(0, dp(102), 1f))
-        presetRow.addView(spaceWidth(8))
-        presetRow.addView(presetTile("Quality", "Medium", "Detail tinggi", R.drawable.ic_sparkles) {
-            selectedRenderSpeed = "Quality"
-            setChoice("renderSpeed", selectedRenderSpeed)
-            refreshPresetSelection()
-            toast("Preset encoding Quality diterapkan")
-        }, LinearLayout.LayoutParams(0, dp(102), 1f))
-        presetCard.addView(presetRow)
-        content.addView(presetCard)
-        content.addView(space(10))
-
         val formatCard = card()
         formatCard.addView(sectionTitle("Format output", "CONTAINER"))
         addChoiceGroup(formatCard, "format", listOf("MP4", "MOV", "WebM"), selectedFormat) {
@@ -1064,7 +1036,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun updatePreviewViewport() {
         if (!::previewStage.isInitialized || !::previewViewport.isInitialized) return
 
-        val aspect = when (selectedRatio) {
+        val aspect = if (selectedResolution == "Custom") {
+            val w = if (::customWidth.isInitialized) customWidth.text.toString().toDoubleOrNull() else null
+            val h = if (::customHeight.isInitialized) customHeight.text.toString().toDoubleOrNull() else null
+            if (w != null && h != null && w > 0.0 && h > 0.0) w / h else 16.0 / 9.0
+        } else when (selectedRatio) {
             "9:16" -> 9.0 / 16.0
             "1:1" -> 1.0
             "4:5" -> 4.0 / 5.0
@@ -1096,7 +1072,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         )
         previewViewport.requestLayout()
         if (::previewRatioBadge.isInitialized) {
-            previewRatioBadge.text = if (selectedRatio == "Custom") {
+            previewRatioBadge.text = if (selectedResolution == "Custom") {
+                "CUSTOM"
+            } else if (selectedRatio == "Custom") {
                 "CUSTOM"
             } else selectedRatio
         }
