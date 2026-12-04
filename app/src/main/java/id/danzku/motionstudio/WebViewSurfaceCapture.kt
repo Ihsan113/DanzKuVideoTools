@@ -113,6 +113,10 @@ internal class WebViewSurfaceCapture(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 )
+                // Keep references before show(): if window creation fails, init cleanup
+                // can still dismiss the Presentation and destroy the export WebView.
+                webView = exportWebView
+                presentation = exportPresentation
                 exportPresentation.window?.apply {
                     setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                     setDimAmount(0f)
@@ -121,9 +125,6 @@ internal class WebViewSurfaceCapture(
                 exportPresentation.show()
                 exportPresentation.window?.setLayout(width, height)
                 exportPresentation.window?.decorView?.setBackgroundColor(Color.TRANSPARENT)
-
-                webView = exportWebView
-                presentation = exportPresentation
 
                 if (!exportWebView.isHardwareAccelerated) {
                     throw IllegalStateException("WebView ekspor tidak memperoleh hardware acceleration")
