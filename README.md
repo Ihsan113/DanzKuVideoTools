@@ -2,7 +2,7 @@
 
 A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays on the phone. There is no account, activation, token, cloud renderer or license server.
 
-## Version 0.9.1
+## Version 0.9.2
 
 ### Project settings in Editor
 - Resolution: 720p, 1080p, 2K, 4K and custom dimensions.
@@ -20,6 +20,7 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 - Importing HTML containing this metadata restores the Editor project settings.
 - Preview and render inject/update the current metadata and CSS background overrides into a working HTML copy.
 - Prompt also requires a root #danzku-stage and the CSS variable --danzku-project-background.
+- Runtime globals expose project settings, duration and playback speed; HTML can listen to the danzku:project-settings event.
 
 ### Export
 The Export page is focused on encoding:
