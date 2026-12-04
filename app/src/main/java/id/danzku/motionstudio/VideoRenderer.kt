@@ -201,14 +201,15 @@ class VideoRenderer(
             val type = info.supportedTypes.firstOrNull { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } ?: continue
             try {
                 val caps = info.getCapabilitiesForType(type)
-                val video = caps.videoCapabilities ?: continue
-                if (!video.areSizeAndRateSupported(width, height, fps.toDouble())) continue
-                val color = when {
-                    caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar) ->
-                        MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
-                    caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar) ->
-                        MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
-                    else -> continue
+                val video = caps.videoCapabilities
+                if (video == null || !video.areSizeAndRateSupported(width, height, fps.toDouble())) continue
+                val color: Int
+                if (caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar)) {
+                    color = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
+                } else if (caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar)) {
+                    color = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
+                } else {
+                    continue
                 }
                 candidates.add(info to color)
             } catch (_: Throwable) { }
