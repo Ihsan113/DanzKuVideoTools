@@ -852,34 +852,45 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun buildExportPage(): ScrollView {
         val page = pageScroll()
         val content = page.second
-        content.addView(sectionTitle("Ekspor video", "ON-DEVICE RENDER"))
+        content.addView(sectionTitle("Ekspor video", "ENCODER SETTINGS"))
         content.addView(space(5))
-        content.addView(label("Atur output, kualitas, lalu render langsung di perangkat.", 12, textSecondary, false))
+        content.addView(label(
+            "Kanvas, background, durasi dan kecepatan animasi diatur dari Editor. Di sini hanya pengaturan encoding.",
+            12, textSecondary, false
+        ))
         content.addView(space(13))
 
         val presetCard = card()
-        presetCard.addView(sectionTitle("Preset cepat", "ONE TAP"))
+        presetCard.addView(sectionTitle("Preset encoding", "ONE TAP"))
         presetCard.addView(space(9))
-        val row = horizontal()
-        row.addView(presetTile("Fast", "720p · 30 FPS", "8 Mbps", R.drawable.ic_zap) {
-            applyPreset("Fast")
-        }, LinearLayout.LayoutParams(0, dp(105), 1f))
-        row.addView(spaceWidth(8))
-        row.addView(presetTile("Balanced", "1080p · 30 FPS", "12 Mbps", R.drawable.ic_gauge) {
-            applyPreset("Balanced")
-        }, LinearLayout.LayoutParams(0, dp(105), 1f))
-        row.addView(spaceWidth(8))
-        row.addView(presetTile("Quality", "4K · 30 FPS", "35 Mbps", R.drawable.ic_sparkles) {
-            applyPreset("Quality")
-        }, LinearLayout.LayoutParams(0, dp(105), 1f))
-        presetCard.addView(row)
+        val presetRow = horizontal()
+        presetRow.addView(presetTile("Fast", "Ultrafast", "Render cepat", R.drawable.ic_zap) {
+            selectedRenderSpeed = "Fast"
+            setChoice("renderSpeed", selectedRenderSpeed)
+            refreshPresetSelection()
+            toast("Preset encoding Fast diterapkan")
+        }, LinearLayout.LayoutParams(0, dp(102), 1f))
+        presetRow.addView(spaceWidth(8))
+        presetRow.addView(presetTile("Balanced", "Veryfast", "Seimbang", R.drawable.ic_gauge) {
+            selectedRenderSpeed = "Balanced"
+            setChoice("renderSpeed", selectedRenderSpeed)
+            refreshPresetSelection()
+            toast("Preset encoding Balanced diterapkan")
+        }, LinearLayout.LayoutParams(0, dp(102), 1f))
+        presetRow.addView(spaceWidth(8))
+        presetRow.addView(presetTile("Quality", "Medium", "Detail tinggi", R.drawable.ic_sparkles) {
+            selectedRenderSpeed = "Quality"
+            setChoice("renderSpeed", selectedRenderSpeed)
+            refreshPresetSelection()
+            toast("Preset encoding Quality diterapkan")
+        }, LinearLayout.LayoutParams(0, dp(102), 1f))
+        presetCard.addView(presetRow)
         content.addView(presetCard)
         content.addView(space(10))
 
-        val outputCard = card()
-        outputCard.addView(sectionTitle("Output", "FORMAT & SIZE"))
-        outputCard.addView(label("Format", 11, textSecondary, true))
-        addChoiceGroup(outputCard, "format", listOf("MP4", "WebM", "MOV"), selectedFormat) {
+        val formatCard = card()
+        formatCard.addView(sectionTitle("Format output", "CONTAINER"))
+        addChoiceGroup(formatCard, "format", listOf("MP4", "MOV", "WebM"), selectedFormat) {
             selectedFormat = it
             if (it == "WebM") {
                 selectedCodec = "VP9"
@@ -888,60 +899,35 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 selectedCodec = "Auto"
                 setChoice("codec", "Auto")
             }
+            refreshPresetSelection()
         }
-        outputCard.addView(space(12))
-
-        outputCard.addView(label("Resolution", 11, textSecondary, true))
-        addChoiceGroup(outputCard, "resolution", listOf("720p", "1080p", "2K", "4K", "Custom"), selectedResolution) {
-            selectedResolution = it
-            updateCustomRows()
-        }
-        customSizeRow = horizontal().apply { visibility = View.GONE }
-        customWidth = numberField("Width px", "3840")
-        customHeight = numberField("Height px", "2160")
-        customSizeRow.addView(customWidth, LinearLayout.LayoutParams(0, dp(42), 1f))
-        customSizeRow.addView(spaceWidth(8))
-        customSizeRow.addView(customHeight, LinearLayout.LayoutParams(0, dp(42), 1f))
-        outputCard.addView(space(8))
-        outputCard.addView(customSizeRow)
-        outputCard.addView(space(12))
-
-        outputCard.addView(label("Aspect ratio", 11, textSecondary, true))
-        addChoiceGroup(outputCard, "ratio", listOf("16:9", "9:16", "1:1", "4:5", "21:9", "Custom"), selectedRatio) {
-            selectedRatio = it
-            updateCustomRows()
-            updatePreviewViewport()
-        }
-        customRatioRow = horizontal().apply { visibility = View.GONE }
-        ratioNumerator = numberField("Width", "16")
-        ratioDenominator = numberField("Height", "9")
-        customRatioRow.addView(ratioNumerator, LinearLayout.LayoutParams(0, dp(42), 1f))
-        customRatioRow.addView(spaceWidth(8))
-        customRatioRow.addView(ratioDenominator, LinearLayout.LayoutParams(0, dp(42), 1f))
-        val ratioWatcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (selectedRatio == "Custom") updatePreviewViewport()
+        formatCard.addView(space(12))
+        formatCard.addView(label("Video codec", 11, textSecondary, true))
+        addChoiceGroup(formatCard, "codec", listOf("Auto", "H.264", "H.265", "VP9"), selectedCodec) {
+            selectedCodec = it
+            if (it == "VP9" && selectedFormat != "WebM") {
+                selectedFormat = "WebM"
+                setChoice("format", "WebM")
+            } else if (it != "VP9" && it != "Auto" && selectedFormat == "WebM") {
+                selectedFormat = "MP4"
+                setChoice("format", "MP4")
             }
-            override fun afterTextChanged(s: Editable?) {}
+            refreshPresetSelection()
         }
-        ratioNumerator.addTextChangedListener(ratioWatcher)
-        ratioDenominator.addTextChangedListener(ratioWatcher)
-        outputCard.addView(space(8))
-        outputCard.addView(customRatioRow)
-        content.addView(outputCard)
+        content.addView(formatCard)
         content.addView(space(10))
 
         val qualityCard = card()
-        qualityCard.addView(sectionTitle("Kualitas video", "DETAIL OUTPUT"))
+        qualityCard.addView(sectionTitle("Kualitas encoding", "FPS & BITRATE"))
         qualityCard.addView(label("Frame rate", 11, textSecondary, true))
         addChoiceGroup(qualityCard, "fps", listOf("24", "30", "60", "Custom"), selectedFps) {
             selectedFps = it
             customFpsRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
             if (it != "Custom") fpsInput.setText(it)
+            refreshPresetSelection()
         }
         customFpsRow = horizontal().apply { visibility = View.GONE }
-        fpsInput = numberField("Custom FPS (1–60)", "30")
+        fpsInput = numberField("Custom FPS (1–60)", selectedFps)
         customFpsRow.addView(fpsInput, LinearLayout.LayoutParams(-1, dp(42)))
         qualityCard.addView(space(7))
         qualityCard.addView(customFpsRow)
@@ -957,76 +943,42 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         qualityCard.addView(space(7))
         addChoiceGroup(qualityCard, "bitrate", listOf("8", "12", "20", "35", "45"), "12") {
             bitrateInput.setText(it)
+            refreshPresetSelection()
         }
         content.addView(qualityCard)
         content.addView(space(10))
 
-        val motionCard = card()
-        motionCard.addView(sectionTitle("Motion & performa", "PLAYBACK / ENCODER"))
-        motionCard.addView(label("Kecepatan video", 11, textSecondary, true))
-        addChoiceGroup(
-            motionCard, "videoSpeed",
-            listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "Custom"),
-            selectedVideoSpeed
-        ) {
-            selectedVideoSpeed = it
-            customSpeedRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
-            if (it != "Custom") speedInput.setText(it.replace("×", ""))
+        val engineCard = card()
+        engineCard.addView(sectionTitle("Render engine", "HARDWARE / CPU"))
+        addChoiceGroup(engineCard, "renderEngine", listOf("Auto", "Software"), selectedRenderEngine) {
+            selectedRenderEngine = it
         }
-        customSpeedRow = horizontal().apply { visibility = View.GONE }
-        speedInput = decimalField("Custom speed (0.25–4.0)", "1.0")
-        customSpeedRow.addView(speedInput, LinearLayout.LayoutParams(-1, dp(42)))
-        motionCard.addView(space(7))
-        motionCard.addView(customSpeedRow)
-        motionCard.addView(space(12))
-
-        motionCard.addView(label("Kecepatan proses render", 11, textSecondary, true))
-        addChoiceGroup(motionCard, "renderSpeed", listOf("Fast", "Balanced", "Quality"), selectedRenderSpeed) {
+        engineCard.addView(space(5))
+        engineCard.addView(label(
+            "Auto mencoba hardware terlebih dahulu dan hanya fallback saat inisialisasi encoder gagal. Software menjalankan x264/x265 di CPU dari awal.",
+            10, textSecondary, false
+        ))
+        engineCard.addView(space(12))
+        engineCard.addView(label("Kecepatan encoder software", 11, textSecondary, true))
+        addChoiceGroup(engineCard, "renderSpeed", listOf("Fast", "Balanced", "Quality"), selectedRenderSpeed) {
             selectedRenderSpeed = it
+            refreshPresetSelection()
         }
-        motionCard.addView(space(5))
-        motionCard.addView(label("Fast: ultrafast  ·  Balanced: veryfast  ·  Quality: medium", 10, textSecondary, false))
-        motionCard.addView(space(12))
-
-        motionCard.addView(label("CPU threads · software fallback", 11, textSecondary, true))
-        addChoiceGroup(motionCard, "cpuThreads", listOf("Auto", "4", "6", "Max"), selectedCpuThreads) { value ->
+        engineCard.addView(space(5))
+        engineCard.addView(label("Fast: ultrafast · Balanced: veryfast · Quality: medium", 10, textSecondary, false))
+        engineCard.addView(space(12))
+        engineCard.addView(label("CPU threads · software", 11, textSecondary, true))
+        addChoiceGroup(engineCard, "cpuThreads", listOf("Auto", "4", "6", "Max"), selectedCpuThreads) { value ->
             selectedCpuThreads = value
             prefs.edit().putString("cpu_threads", value).apply()
         }
-        motionCard.addView(space(5))
-        motionCard.addView(label(
-            "Detected " + Runtime.getRuntime().availableProcessors() +
-                " logical cores · Max uses all available encoder threads.",
+        engineCard.addView(space(5))
+        engineCard.addView(label(
+            Runtime.getRuntime().availableProcessors().toString() +
+                " logical cores terdeteksi. Max memakai semua thread yang dilaporkan sistem.",
             10, textSecondary, false
         ))
-        motionCard.addView(space(12))
-
-        motionCard.addView(label("Codec video", 11, textSecondary, true))
-        addChoiceGroup(motionCard, "codec", listOf("Auto", "H.264", "H.265", "VP9"), selectedCodec) {
-            selectedCodec = it
-            if (it == "VP9" && selectedFormat != "WebM") {
-                selectedFormat = "WebM"
-                setChoice("format", "WebM")
-            } else if (it != "VP9" && it != "Auto" && selectedFormat == "WebM") {
-                selectedFormat = "MP4"
-                setChoice("format", "MP4")
-            }
-        }
-        motionCard.addView(space(12))
-        motionCard.addView(label("Durasi video", 11, textSecondary, true))
-        durationSpinner = spinner(arrayOf("5 detik", "10 detik", "15 detik", "20 detik", "30 detik"))
-        durationSpinner.setSelection(1)
-        durationSpinner.onItemSelectedListener = simpleSelection {
-            if (::timeline.isInitialized && ::timelineLabel.isInitialized) {
-                pausePreviewAt(0)
-                val durationMs = getDurationSeconds() * 1000
-                timelineLabel.text = formatTime(0) + " / " + formatTime(durationMs)
-                timeline.progress = 0
-            }
-        }
-        motionCard.addView(space(6))
-        motionCard.addView(durationSpinner, LinearLayout.LayoutParams(-1, dp(43)))
-        content.addView(motionCard)
+        content.addView(engineCard)
         content.addView(space(12))
 
         renderButton = button("Render video di HP", true).apply {
@@ -1038,13 +990,13 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         val statusCard = card()
         statusCard.addView(sectionTitle("Status render", "LOCAL"))
-        status = label("Siap · Semua pemrosesan dilakukan di HP.", 12, textPrimary, false)
+        status = label("Siap · Pengaturan kanvas mengikuti Editor.", 12, textPrimary, false)
         statusCard.addView(status)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
-            progressTintList = android.content.res.ColorStateList.valueOf(cyan)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(36, 55, 75))
+            progressTintList = ColorStateList.valueOf(cyan)
+            progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(36, 55, 75))
             visibility = View.GONE
         }
         statusCard.addView(space(9))
