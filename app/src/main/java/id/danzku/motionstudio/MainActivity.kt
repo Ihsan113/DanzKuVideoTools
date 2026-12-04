@@ -1513,7 +1513,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             typeface = Typeface.MONOSPACE
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = rounded(fieldColor, 13)
-            isTextSelectable = true
+            setTextIsSelectable(true)
         }
         val scroll = ScrollView(this).apply {
             isFillViewport = false
