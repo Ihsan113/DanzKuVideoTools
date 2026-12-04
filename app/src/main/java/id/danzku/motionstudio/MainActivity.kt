@@ -2570,8 +2570,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 ""
             )
         val headOpen = Regex("<head\\b[^>]*>", RegexOption.IGNORE_CASE)
-        val withTracker = if (headOpen.containsMatchIn(cleanHtml)) {
-            headOpen.replaceFirst(cleanHtml) { match -> match.value + listenerTracker }
+        val headMatch = headOpen.find(cleanHtml)
+        val withTracker = if (headMatch != null) {
+            val insertAt = headMatch.range.last + 1
+            cleanHtml.substring(0, insertAt) + listenerTracker + cleanHtml.substring(insertAt)
         } else {
             listenerTracker + cleanHtml
         }
