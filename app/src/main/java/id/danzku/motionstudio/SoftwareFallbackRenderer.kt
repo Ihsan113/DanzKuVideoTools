@@ -124,8 +124,8 @@ class SoftwareFallbackRenderer(
 
             onLog("Frame capture started · temp=" + frameFolder.absolutePath)
             onProgress(0, "Software fallback · menyiapkan frame " + width + "×" + height)
-            val gpuCaptureActive = gpuFrameCapture != null
-            val captureModeLabel = if (gpuCaptureActive) "GPU WebView + ImageReader readback" else "CPU WebView bitmap fallback"
+            var gpuCaptureActive = gpuFrameCapture != null
+            var captureModeLabel = if (gpuCaptureActive) "GPU WebView + ImageReader readback" else "CPU WebView bitmap fallback"
             var captureTotalMs = 0.0
             var captureMaxMs = 0.0
             var jsApplyTotalMs = 0.0
@@ -137,9 +137,38 @@ class SoftwareFallbackRenderer(
             onLog("Frame preparation path: " + captureModeLabel)
             for (index in 0 until totalFrames) {
                 val animationTime = index.toDouble() / fps * playbackSpeed
-                val capture = if (gpuFrameCapture != null) {
-                    val metrics = gpuFrameCapture!!.captureFrame(animationTime, bitmap)
-                    metrics
+                val capture: ImageReaderCaptureMetrics = if (gpuFrameCapture != null) {
+                    try {
+                        gpuFrameCapture!!.captureFrame(animationTime, bitmap)
+                    } catch (gpuCaptureError: Exception) {
+                        onLog(
+                            "GPU ImageReader capture failed at frame " + (index + 1) +
+                                " · switching to CPU WebView bitmap capture: " +
+                                gpuCaptureError.stackTraceToString()
+                        )
+                        val failedCapture = gpuFrameCapture
+                        gpuFrameCapture = null
+                        try { failedCapture?.release() } catch (_: Throwable) { }
+                        val fallback = WebViewFrameCapture(webView)
+                        try {
+                            fallback.loadHtml(html)
+                            oldSize = fallback.resize(width, height)
+                            cpuFrameCapture = fallback
+                        } catch (fallbackError: Throwable) {
+                            fallback.release()
+                            throw IllegalStateException(
+                                "GPU capture gagal dan CPU fallback juga tidak dapat disiapkan",
+                                fallbackError
+                            )
+                        }
+                        gpuCaptureActive = false
+                        captureModeLabel = "CPU WebView bitmap fallback (GPU capture failed)"
+                        val metrics = fallback.captureFrame(animationTime, bitmap)
+                        ImageReaderCaptureMetrics(
+                            metrics.jsApplyMs, metrics.visualCommitMs, 0.0,
+                            metrics.bitmapDrawMs, metrics.totalMs
+                        )
+                    }
                 } else {
                     val metrics = cpuFrameCapture!!.captureFrame(animationTime, bitmap)
                     ImageReaderCaptureMetrics(
