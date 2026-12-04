@@ -2323,9 +2323,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 window.__DANZKU_RENDER_TIME__ = animationTime;
                 if (document.getAnimations) {
                   document.getAnimations({subtree:true}).forEach(function(animation) {
+                    animation.pause();
+                    animation.currentTime = animationTime * 1000;
                     animation.playbackRate = Number(settings.playbackSpeed || 1);
                     if (playing) animation.play();
-                    else { animation.pause(); animation.currentTime = animationTime * 1000; }
                   });
                 }
                 window.dispatchEvent(new CustomEvent('danzku:project-settings', {detail:settings}));
