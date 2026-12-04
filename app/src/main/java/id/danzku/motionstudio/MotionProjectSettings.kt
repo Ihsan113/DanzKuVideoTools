@@ -9,6 +9,8 @@ data class MotionProjectSettings(
     val aspectRatio: String = "16:9",
     val customWidth: Int = 1920,
     val customHeight: Int = 1080,
+    val customRatioNumerator: Int = 16,
+    val customRatioDenominator: Int = 9,
     val durationSeconds: Int = 8,
     val backgroundMode: String = "Original",
     val backgroundColor: String = "#071321",
@@ -21,6 +23,8 @@ data class MotionProjectSettings(
         .put("aspectRatio", aspectRatio)
         .put("customWidth", customWidth)
         .put("customHeight", customHeight)
+        .put("customRatioNumerator", customRatioNumerator)
+        .put("customRatioDenominator", customRatioDenominator)
         .put("durationSeconds", durationSeconds)
         .put("backgroundMode", backgroundMode)
         .put("backgroundColor", backgroundColor)
@@ -40,6 +44,8 @@ data class MotionProjectSettings(
                 } ?: "16:9",
                 customWidth = json.optInt("customWidth", 1920).coerceIn(320, 7680).let { it - (it % 2) },
                 customHeight = json.optInt("customHeight", 1080).coerceIn(320, 7680).let { it - (it % 2) },
+                customRatioNumerator = json.optInt("customRatioNumerator", 16).coerceIn(1, 100),
+                customRatioDenominator = json.optInt("customRatioDenominator", 9).coerceIn(1, 100),
                 durationSeconds = json.optInt("durationSeconds", 8).coerceIn(1, 30),
                 backgroundMode = json.optString("backgroundMode", "Original").takeIf {
                     it in setOf("Original", "Solid", "Green Screen")
