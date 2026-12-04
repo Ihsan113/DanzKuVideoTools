@@ -56,8 +56,6 @@ internal class WebViewImageReaderCapture(
     private val released = AtomicBoolean(false)
     private val imageLock = ReentrantLock()
     private val imageAvailable = imageLock.newCondition()
-    private val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-
     private var reader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
