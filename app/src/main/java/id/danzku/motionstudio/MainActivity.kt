@@ -212,6 +212,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         navigateTo("home")
         refreshHomeRecent()
         refreshProjects()
+        refreshPresetSelection()
     }
 
     private fun buildHomePage(): ScrollView {
@@ -745,6 +746,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         tile.addView(space(6))
         tile.addView(label(details, 9, textPrimary, false))
         tile.addView(label(bitrate, 9, textSecondary, false))
+        presetTiles.getOrPut(name) { mutableListOf() }.add(tile)
         return tile
     }
 
@@ -753,7 +755,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(6), dp(9), dp(6), dp(9))
-            background = rounded(if (name == "Balanced") Color.rgb(20, 50, 68) else fieldColor, 16)
+            background = rounded(fieldColor, 16)
             isClickable = true
             isFocusable = true
             setOnClickListener { action() }
@@ -765,6 +767,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         tile.addView(space(4))
         tile.addView(label(details, 9, textSecondary, false))
         tile.addView(label(bitrate, 9, textSecondary, false))
+        presetTiles.getOrPut(name) { mutableListOf() }.add(tile)
         return tile
     }
 
@@ -1009,6 +1012,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 item.setOnClickListener {
                     setChoice(key, option)
                     onSelect(option)
+                    refreshPresetSelection()
                 }
             }
             if (rowOptions.size < 3) {
@@ -1033,6 +1037,71 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             button.setTextColor(if (active) Color.rgb(5, 23, 30) else textPrimary)
             button.background = rounded(if (active) cyan else fieldColor, 13)
         }
+    }
+
+    private fun isPresetActive(name: String): Boolean {
+        if (!::bitrateInput.isInitialized) return false
+        val values = when (name) {
+            "Fast" -> listOf("720p", "8", "Fast", "Max")
+            "Balanced" -> listOf("1080p", "12", "Balanced", "Auto")
+            "Quality" -> listOf("4K", "35", "Quality", "Max")
+            else -> return false
+        }
+        return selectedResolution == values[0] &&
+            selectedRatio == "16:9" &&
+            selectedFps == "30" &&
+            bitrateInput.text.toString().trim() == values[1] &&
+            selectedRenderSpeed == values[2] &&
+            selectedCpuThreads == values[3] &&
+            selectedVideoSpeed == "1×" &&
+            selectedFormat == "MP4" &&
+            selectedCodec == "Auto"
+    }
+
+    private fun refreshPresetSelection() {
+        if (!::bitrateInput.isInitialized) return
+        for ((name, tiles) in presetTiles) {
+            val active = isPresetActive(name)
+            val backgroundColor = when {
+                active -> Color.rgb(24, 67, 82)
+                name == "Quality" -> fieldColor
+                else -> fieldColor
+            }
+            tiles.forEach { tile ->
+                tile.background = GradientDrawable().apply {
+                    setColor(backgroundColor)
+                    cornerRadius = dp(16).toFloat()
+                    if (active) setStroke(dp(1), cyan)
+                }
+                if (tile.getChildAt(0) is TextView) {
+                    val title = tile.getChildAt(0) as TextView
+                    title.setTextColor(
+                        if (active) cyan
+                        else if (name == "Quality") Color.rgb(255, 205, 112)
+                        else textPrimary
+                    )
+                } else {
+                    val icon = tile.getChildAt(0) as? ImageView
+                    icon?.imageTintList = ColorStateList.valueOf(
+                        if (active) cyan
+                        else if (name == "Quality") Color.rgb(255, 205, 112)
+                        else textSecondary
+                    )
+                    val title = tile.getChildAt(2) as? TextView
+                    title?.setTextColor(if (active) cyan else textPrimary)
+                }
+            }
+        }
+    }
+
+    private fun attachPresetWatcher(editText: EditText) {
+        editText.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                refreshPresetSelection()
+            }
+        })
     }
 
     private fun applyPreset(name: String) {
@@ -1066,6 +1135,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         fpsInput.setText(selectedFps)
         speedInput.setText("1.0")
         updateCustomRows()
+        refreshPresetSelection()
         toast(name + " preset diterapkan")
     }
 
