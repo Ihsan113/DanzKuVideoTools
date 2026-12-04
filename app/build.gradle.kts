@@ -11,8 +11,8 @@ android {
         applicationId = "id.danzku.motionstudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -42,4 +42,8 @@ android {
 dependencies {
     // GPL build is required for the libx264/libx265 software fallback.
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.7")
+
+    // FFmpegKit calls SmartException from FFmpegKitConfig during startup.
+    // The maintained 8.1.7 AAR does not expose this as a transitive dependency.
+    implementation("com.arthenica:smart-exception-java:0.2.1")
 }
