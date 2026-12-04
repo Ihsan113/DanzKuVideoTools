@@ -24,7 +24,9 @@ internal data class SurfaceCaptureMetrics(
     val jsApplyMs: Double,
     val visualCommitMs: Double,
     val surfaceWaitMs: Double,
-    val totalMs: Double
+    val totalMs: Double,
+    val surfaceBufferUpdated: Boolean,
+    val surfaceSerialAfterCapture: Long
 )
 
 /**
@@ -40,7 +42,7 @@ internal class WebViewSurfaceCapture(
     private val width: Int,
     private val height: Int,
     private val currentFrameSerial: () -> Long,
-    private val awaitFrameAfter: (Long, Long) -> Unit
+    private val awaitFrameAfter: (Long, Long) -> Boolean
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val requestIds = AtomicLong(0L)
@@ -57,7 +59,9 @@ internal class WebViewSurfaceCapture(
         var jsReadyAtNs: Long = 0L,
         var visualReadyAtNs: Long = 0L,
         var surfaceSerialBeforeRequest: Long = -1L,
-        var surfaceReadyAtNs: Long = 0L
+        var surfaceReadyAtNs: Long = 0L,
+        var surfaceBufferUpdated: Boolean = false,
+        var surfaceSerialAfterCapture: Long = -1L
     ) {
         fun metrics(): SurfaceCaptureMetrics {
             val js = jsReadyAtNs.takeIf { it > 0L } ?: startedAtNs
@@ -67,7 +71,9 @@ internal class WebViewSurfaceCapture(
                 ((js - startedAtNs).coerceAtLeast(0L)) / 1_000_000.0,
                 ((visual - js).coerceAtLeast(0L)) / 1_000_000.0,
                 ((surface - visual).coerceAtLeast(0L)) / 1_000_000.0,
-                ((surface - startedAtNs).coerceAtLeast(0L)) / 1_000_000.0
+                ((surface - startedAtNs).coerceAtLeast(0L)) / 1_000_000.0,
+                surfaceBufferUpdated,
+                surfaceSerialAfterCapture
             )
         }
     }
@@ -200,7 +206,7 @@ internal class WebViewSurfaceCapture(
      * state commit, then waits for a newer VirtualDisplay frame to reach the
      * SurfaceTexture. The EGL thread consumes that texture afterwards.
      */
-    fun captureFrame(timeSeconds: Double, timeoutSeconds: Long = 20L): SurfaceCaptureMetrics {
+    fun captureFrame(timeSeconds: Double, frameWaitTimeoutMs: Long = 120L): SurfaceCaptureMetrics {
         require(timeSeconds.isFinite() && timeSeconds >= 0.0) { "Waktu frame tidak valid" }
         val frame = PendingFrame(requestIds.incrementAndGet())
         check(pending.compareAndSet(null, frame)) { "GPU WebView masih menyiapkan frame sebelumnya" }
@@ -276,7 +282,16 @@ internal class WebViewSurfaceCapture(
             if (frame.surfaceSerialBeforeRequest < 0L) {
                 throw IllegalStateException("Nomor frame SurfaceTexture sebelum render tidak tersedia")
             }
-            awaitFrameAfter(frame.surfaceSerialBeforeRequest, timeoutSeconds)
+            // A VirtualDisplay may emit no new buffer when the requested visual is
+            // identical to the previous one. Wait briefly for changed content, then
+            // let EGL reuse its last acquired texture instead of stalling the export.
+            val frameArrived = awaitFrameAfter(
+                frame.surfaceSerialBeforeRequest,
+                frameWaitTimeoutMs
+            )
+            frame.surfaceSerialAfterCapture = currentFrameSerial()
+            frame.surfaceBufferUpdated =
+                frameArrived || frame.surfaceSerialAfterCapture > frame.surfaceSerialBeforeRequest
             frame.surfaceReadyAtNs = System.nanoTime()
             return frame.metrics()
         } finally {
@@ -333,6 +348,10 @@ internal class WebViewSurfaceCapture(
                     // newer than the pre-JavaScript baseline has reached SurfaceTexture.
                     if (currentFrameSerial() <= frame.surfaceSerialBeforeRequest) {
                         try {
+                            // Invalidate the child and Presentation root to schedule a real
+                            // ViewRoot traversal; align the next draw to the display vsync.
+                            view.invalidate()
+                            presentation?.window?.decorView?.invalidate()
                             view.postInvalidateOnAnimation()
                         } catch (invalidateError: Throwable) {
                             finish(
