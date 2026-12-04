@@ -13,7 +13,6 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
