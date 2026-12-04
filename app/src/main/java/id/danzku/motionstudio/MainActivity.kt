@@ -643,7 +643,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         return row
     }
 
-    private fun actionTile(icon: String, title: String, subtitle: String, action: () -> Unit): View {
+    private fun actionTile(iconRes: Int, title: String, subtitle: String, action: () -> Unit): View {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -653,8 +653,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             isFocusable = true
             setOnClickListener { action() }
         }
-        tile.addView(label(icon, 22, cyan, true))
-        tile.addView(space(5))
+        tile.addView(iconView(iconRes, 23, cyan))
+        tile.addView(space(8))
         tile.addView(label(title, 12, textPrimary, true))
         tile.addView(space(3))
         tile.addView(label(subtitle, 10, textSecondary, false))
@@ -677,7 +677,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         return tile
     }
 
-    private fun presetTile(name: String, details: String, bitrate: String, icon: String, action: () -> Unit): View {
+    private fun presetTile(name: String, details: String, bitrate: String, iconRes: Int, action: () -> Unit): View {
         val tile = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -687,8 +687,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             isFocusable = true
             setOnClickListener { action() }
         }
-        tile.addView(label(icon, 20, if (name == "Quality") Color.rgb(255, 205, 112) else cyan, true))
-        tile.addView(space(4))
+        val iconTint = if (name == "Quality") Color.rgb(255, 205, 112) else cyan
+        tile.addView(iconView(iconRes, 21, iconTint))
+        tile.addView(space(5))
         tile.addView(label(name, 12, textPrimary, true))
         tile.addView(space(4))
         tile.addView(label(details, 9, textSecondary, false))
@@ -705,7 +706,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         parent.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
     }
 
-    private fun addNavItem(key: String, symbol: String, title: String) {
+    private fun addNavItem(key: String, iconRes: Int, title: String) {
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -713,10 +714,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             background = rounded(Color.TRANSPARENT, 14)
             isClickable = true
             isFocusable = true
+            contentDescription = title
             setOnClickListener { navigateTo(key) }
         }
-        item.addView(label(symbol, 19, textSecondary, true))
-        item.addView(space(1))
+        item.addView(iconView(iconRes, 21, textSecondary))
+        item.addView(space(2))
         item.addView(label(title, 9, textSecondary, true))
         bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
         navItems[key] = item
@@ -736,7 +738,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             val active = name == key
             view.background = rounded(if (active) Color.rgb(23, 51, 70) else Color.TRANSPARENT, 14)
             val column = view as LinearLayout
-            (column.getChildAt(0) as TextView).setTextColor(if (active) cyan else textSecondary)
+            (column.getChildAt(0) as ImageView).imageTintList =
+                ColorStateList.valueOf(if (active) cyan else textSecondary)
             (column.getChildAt(2) as TextView).setTextColor(if (active) cyan else textSecondary)
         }
         if (key == "projects") refreshProjects()
@@ -910,33 +913,44 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         initial: String,
         onSelect: (String) -> Unit
     ) {
-        val scroll = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
-        val row = horizontal()
         val buttons = mutableListOf<Pair<String, Button>>()
-        options.forEach { option ->
-            val item = Button(this).apply {
-                text = option
-                textSize = 11f
-                isAllCaps = false
-                minWidth = dp(48)
-                minimumHeight = dp(38)
-                setPadding(dp(10), 0, dp(10), 0)
-                stateListAnimator = null
+        options.chunked(3).forEachIndexed { rowIndex, rowOptions ->
+            val row = horizontal()
+            rowOptions.forEachIndexed { index, option ->
+                val item = Button(this).apply {
+                    text = option
+                    textSize = 11f
+                    isAllCaps = false
+                    minWidth = 0
+                    minimumHeight = dp(40)
+                    maxLines = 1
+                    setPadding(dp(5), 0, dp(5), 0)
+                    stateListAnimator = null
+                    includeFontPadding = false
+                }
+                val params = LinearLayout.LayoutParams(0, dp(40), 1f)
+                if (index > 0) params.marginStart = dp(6)
+                row.addView(item, params)
+                buttons.add(option to item)
+                item.setOnClickListener {
+                    setChoice(key, option)
+                    onSelect(option)
+                }
             }
-            val params = LinearLayout.LayoutParams(-2, dp(38))
-            params.marginEnd = dp(7)
-            row.addView(item, params)
-            buttons.add(option to item)
-            item.setOnClickListener {
-                setChoice(key, option)
-                onSelect(option)
+            if (rowOptions.size < 3) {
+                repeat(3 - rowOptions.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(40), 1f))
+                }
+            }
+            grid.addView(row)
+            if (rowIndex < (options.size + 2) / 3 - 1) {
+                grid.addView(space(6))
             }
         }
-        scroll.addView(row)
-        parent.addView(scroll)
+        parent.addView(grid)
         groupButtons[key] = buttons
         setChoice(key, initial)
     }
@@ -1324,6 +1338,15 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         minimumHeight = dp(34)
         stateListAnimator = null
     }
+
+    private fun iconView(iconRes: Int, sizeDp: Int, tint: Int): ImageView =
+        ImageView(this).apply {
+            setImageResource(iconRes)
+            imageTintList = ColorStateList.valueOf(tint)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+            contentDescription = null
+        }
 
     private fun label(textValue: String, size: Int, color: Int, bold: Boolean) = TextView(this).apply {
         text = textValue
