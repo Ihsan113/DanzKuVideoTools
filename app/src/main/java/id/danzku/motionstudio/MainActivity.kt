@@ -1368,13 +1368,13 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         val engineCard = card()
         engineCard.addView(sectionTitle("Render engine", "HARDWARE / CPU"))
-        addChoiceGroup(engineCard, "renderEngine", listOf("Auto", "Software"), selectedRenderEngine) {
+        addChoiceGroup(engineCard, "renderEngine", listOf("Auto", "Hardware", "Software"), selectedRenderEngine) {
             selectedRenderEngine = it
             prefs.edit().putString("render_engine", it).apply()
         }
         engineCard.addView(space(5))
         engineCard.addView(label(
-            "Auto mencoba hardware terlebih dahulu dan hanya fallback saat inisialisasi encoder gagal. Software menjalankan x264/x265 di CPU dari awal.",
+            "Auto memprioritaskan encoder hardware lalu fallback bila tidak tersedia. Hardware wajib MediaCodec hardware (MP4 H.264/H.265, tanpa fallback). Software memakai FFmpeg x264/x265 di CPU.",
             10, textSecondary, false
         ))
         engineCard.addView(space(12))
@@ -2664,17 +2664,22 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val preset = getEncodePreset()
         val cpuThreads = getCpuThreads()
         val forceSoftware = selectedRenderEngine == "Software"
+        val forceHardware = selectedRenderEngine == "Hardware"
         val previewWasPlaying = previewIsPlaying
         val previewPositionMs = currentPreviewPositionMs()
         if (previewWasPlaying) pausePreview()
         prefs.edit().putString("html", rawHtml).apply()
         resetRenderLog()
         appendRenderLog("Project: ${dimensions.first}×${dimensions.second} · ${seconds}s · ${fps} FPS · ${playbackSpeed}×")
-        appendRenderLog("Output: ${outputFormat} / ${codec} · bitrate ${bitrate / 1_000_000} Mbps · engine ${if (forceSoftware) "Software" else "Auto"}")
+        appendRenderLog("Output: ${outputFormat} / ${codec} · bitrate ${bitrate / 1_000_000} Mbps · engine ${selectedRenderEngine}")
         appendRenderLog("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
         progress.progress = 0
         renderPercentLabel.text = "0%"
-        setRendering(true, if (forceSoftware) "Menyiapkan CPU software encoder…" else "Preflight hardware encoder…")
+        setRendering(true, when {
+            forceSoftware -> "Menyiapkan CPU software encoder…"
+            forceHardware -> "Menyiapkan hardware encoder wajib…"
+            else -> "Mendeteksi hardware · Software sebagai fallback…"
+        })
 
         thread(name = "danzku-local-render") {
             try {
@@ -2691,6 +2696,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                     encodePreset = preset,
                     cpuThreads = cpuThreads,
                     forceSoftware = forceSoftware,
+                    forceHardware = forceHardware,
                     onLog = { line -> appendRenderLog(line) }
                 ) { percent, detail ->
                     runOnUiThread {
