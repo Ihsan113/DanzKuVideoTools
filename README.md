@@ -1,0 +1,103 @@
+# DanzKu Motion Studio
+
+A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays on the phone. There is no account, activation, token, cloud renderer or license server.
+
+## Version 0.9.6 (versionCode 15)
+
+### Project settings in Editor
+- Resolution: 720p, 1080p, 2K, 4K and custom dimensions.
+- Aspect ratio: 16:9, 9:16, 1:1, 4:5, 21:9 and custom.
+- Background: Original, Solid and Green Screen.
+- Editable HEX background color with quick swatches.
+- Duration: 1–30 seconds using a single slider; the Editor and AI Prompt controls stay synchronized.
+- Animation playback speed: 0.25×–4×.
+- Aspect-aware preview canvas follows the selected project ratio.
+
+### Prompt AI and shared project schema
+- Prompt reads the current MotionProjectSettings.
+- Prompt requests a self-contained HTML document with an embedded application/json script element whose id is danzku-project-settings.
+- The metadata schema is danzku-motion-project, version 1.
+- Importing HTML containing this metadata restores the Editor project settings.
+- Preview and render inject/update the current metadata and CSS background overrides into a working HTML copy.
+- Prompt also requires a root #danzku-stage and the CSS variable --danzku-project-background.
+- Runtime globals expose project settings, duration and playback speed; HTML can listen to the danzku:project-settings event.
+
+
+### Prompt Studio visual controls
+- The Prompt page includes button-based choices for scene type, visual style, mood, motion language, camera movement, lighting and typography treatment.
+- Canvas settings are available directly on the Prompt page: 720p/1080p/2K/4K/custom size, aspect ratio, background mode, duration and playback speed.
+- Background color supports HEX entry, quick color swatches and an RGB slider color picker.
+- Prompt canvas settings write to the same project settings as Editor. Switching between Prompt and Editor keeps their controls synchronized.
+- The generated prompt is refreshed automatically when a button choice or the optional idea text changes. Editing the long prompt text is optional, not required.
+
+### Editor preview, project sync and import
+- Returning to Editor restores the current preview viewport and reapplies the active project settings at the current timeline position.
+- Preview playback and seeking use the same absolute-time `danzku:frame` event and `renderAt(timeSeconds)` contract, applying the selected playback speed once to the animation timeline.
+- Export shows a live summary of the Editor's resolution, aspect ratio, dimensions, duration, playback speed and background mode.
+- Hardware mode is validated before rendering and accepts MP4 with H.264 or H.265 only.
+- HTML import accepts HTML, XHTML and plain-text documents; empty files are rejected with a clear message.
+- Software frame progress logging is grouped to keep the debug log readable while retaining capture, encoder and error diagnostics.
+
+
+### Export
+The Export page is focused on encoding:
+- Output containers: MP4, MOV and WebM.
+- Codec: Auto, H.264, H.265 and VP9.
+- Frame rate: 24, 30, 60 and custom 1–60 FPS.
+- Bitrate: 1–100 Mbps.
+- Encoder presets: Fast (ultrafast), Balanced (veryfast), Quality (medium).
+- Render engine: Auto, Hardware or Software.
+- Software CPU threads: Auto, 4, 6 or Max logical cores.
+
+## Hardware preflight and fallback policy
+
+For MP4 H.264/H.265 in Auto mode:
+1. The renderer performs a short two-frame probe at the selected dimensions, FPS and bitrate.
+2. It tests MediaCodec Surface setup, WebView frame capture, EGL transfer, MediaMuxer output, EOS and MP4 finalization.
+3. If the probe fails, the temporary file is deleted and the complete project is rendered from frame one using the local FFmpegKit software encoder.
+4. If the probe passes, the main render is locked to hardware. A later failure stops the render and reports the reason. It does not silently discard processed frames and restart on CPU. The user can explicitly select Software and render again.
+
+The probe adds a small startup cost, but avoids discovering common encoder/finalization failures after most of the video has been processed. It is a preflight, not a guarantee that every later frame or device-driver operation will succeed.
+
+## Local rendering pipeline
+
+### Hardware path
+1. WebView renders an HTML/CSS/JavaScript frame.
+2. OpenGL ES/EGL sends the frame to an Android MediaCodec input Surface.
+3. MediaCodec encodes on a compatible hardware encoder.
+4. MediaMuxer writes and finalizes MP4.
+
+### Software path
+If the hardware probe fails, Software is selected, or the container/codec requires software, FFmpegKit runs locally on the device:
+- H.264: libx264
+- H.265: libx265
+- WebM: libvpx-vp9
+
+CPU software encoding is multi-threaded. Auto lets FFmpeg choose its thread count; 4/6/Max are explicit choices. More threads may improve throughput but also raise power use and temperature. Multi-core parallelism applies primarily to encoding; WebView frame capture remains serialized.
+
+Software fallback can make a 3840×2160 output even when MediaCodec does not support that mode, but actual speed depends on the HTML scene, frame complexity, CPU, memory and storage. 4K output dimensions do not create detail that was not present in the scene.
+
+## Icon attribution
+The app uses Lucide icons converted to Android VectorDrawable resources. Lucide is ISC-licensed; see THIRD_PARTY_NOTICES/LUCIDE-LICENSE.txt. Upstream: https://github.com/lucide-icons/lucide
+
+## Third-party components and licensing
+The local x264/x265 fallback uses the GPL-3.0 FFmpegKit maintained package. This app source is released under GPL-3.0; see LICENSE. This is an open-source license, not an activation system.
+- FFmpegKit maintained: https://github.com/ffmpegkit-maintained/ffmpeg
+- Artifact: dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.7
+- SmartException: com.arthenica:smart-exception-java:0.2.1
+
+## Build APK
+GitHub Actions compiles the Android app and uploads a debug APK. Video rendering is local to the phone. CI success verifies compilation; actual hardware and software rendering still need on-device tests.
+
+## Current limitations
+- The current build targets arm64-v8a.
+- Duration remains 1–30 seconds while the frame-storage pipeline is optimized.
+- The software renderer writes temporary JPEG frames, so 4K/long output needs adequate free storage.
+- Green Screen works best when generated/imported HTML follows the #danzku-stage and --danzku-project-background contract. Legacy HTML with full-screen decorative background layers may need editing before a pure chroma background can be guaranteed.
+- For deterministic JavaScript animation, HTML should implement renderAt(timeSeconds), listen to the danzku:frame event and read window.__DANZKU_RENDER_TIME__.
+- Audio export is not implemented yet; videos currently contain a video track only.
+
+
+### Render diagnostics
+
+Render progress is shown as a percentage. The Export page keeps a timestamped debug log that can be copied or saved as a `.txt` file. The log captures encoder selection, FFmpeg output, fallback reasons and render errors.
