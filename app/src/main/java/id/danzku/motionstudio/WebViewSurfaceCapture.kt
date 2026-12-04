@@ -191,7 +191,16 @@ internal class WebViewSurfaceCapture(
                 requestIds.incrementAndGet(),
                 object : WebView.VisualStateCallback() {
                     override fun onComplete(requestId: Long) {
-                        visualStateReady.countDown()
+                        try {
+                            // The visual-state barrier marks DOM readiness for the next draw.
+                            // Invalidate both levels so the first HTML buffer reaches the
+                            // VirtualDisplay Surface before the hardware render loop starts.
+                            view.invalidate()
+                            presentation?.window?.decorView?.invalidate()
+                            view.postInvalidateOnAnimation()
+                        } finally {
+                            visualStateReady.countDown()
+                        }
                     }
                 }
             )
