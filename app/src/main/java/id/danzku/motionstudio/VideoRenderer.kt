@@ -14,7 +14,6 @@ import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.Looper
 import android.view.Surface
 import android.webkit.WebView
 import java.io.File
