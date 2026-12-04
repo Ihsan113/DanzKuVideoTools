@@ -137,9 +137,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         titleBox.addView(label("DANZKU", 10, cyan, true))
         titleBox.addView(label("Motion Studio", 22, textPrimary, true))
         header.addView(titleBox)
-        header.addView(label("0.3.0", 11, textSecondary, true))
+        header.addView(label("0.4.0", 11, textSecondary, true))
         page.addView(header)
-        page.addView(space(14))
+        page.addView(space(8))
+        page.addView(label("Create · Edit · Render", 12, textSecondary, false))
+        page.addView(space(12))
 
         val previewCard = card()
         val previewHeader = horizontal()
@@ -164,7 +166,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             background = rounded(Color.rgb(8, 17, 29), 16)
             clipToOutline = true
         }
-        previewFrame.addView(preview, FrameLayout.LayoutParams(-1, dp(205)))
+        previewFrame.addView(preview, FrameLayout.LayoutParams(-1, dp(224)))
         previewCard.addView(previewFrame)
         page.addView(previewCard)
         page.addView(space(10))
@@ -367,6 +369,36 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         statusCard.addView(space(9))
         statusCard.addView(progress, LinearLayout.LayoutParams(-1, dp(5)))
         page.addView(statusCard)
+        page.addView(space(12))
+
+        val navigation = horizontal().apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(5), dp(4), dp(5))
+            background = rounded(Color.rgb(19, 31, 49), 18)
+        }
+        fun navItem(title: String, target: View) {
+            val item = Button(this).apply {
+                text = title
+                textSize = 10f
+                isAllCaps = false
+                setTextColor(textPrimary)
+                background = rounded(fieldColor, 13)
+                stateListAnimator = null
+                minimumHeight = dp(40)
+                setPadding(dp(8), 0, dp(8), 0)
+                setOnClickListener {
+                    scroll.smoothScrollTo(0, (target.top - dp(12)).coerceAtLeast(0))
+                }
+            }
+            navigation.addView(item, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                marginEnd = dp(4)
+            })
+        }
+        navItem("Preview", previewCard)
+        navItem("Editor", sourceCard)
+        navItem("Export", exportCard)
+        navItem("Status", statusCard)
+        page.addView(navigation, 2)
         page.addView(space(12))
 
         val licenseButton = smallTextButton("Open-source notices & GPL-3.0")
@@ -688,7 +720,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.3.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.4.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
