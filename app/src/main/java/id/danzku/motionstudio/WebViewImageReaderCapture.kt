@@ -86,6 +86,12 @@ internal class WebViewImageReaderCapture(
             val activeReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             reader = activeReader
             activeReader.setOnImageAvailableListener({ source -> onImageAvailable(source) }, imageHandler)
+            var activePresentation: Presentation? = null
+            var activeWebView: WebView? = null
+            var displayName: String? = null
+
+            // Create and configure the Presentation on the main thread only.
+            // Waiting for attachment here would deadlock the callbacks needed to attach it.
             runOnMainBlocking("Membuat GPU WebView ImageReader") {
                 val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
                 val density = context.resources.displayMetrics.densityDpi.coerceAtLeast(1)
@@ -94,22 +100,31 @@ internal class WebViewImageReaderCapture(
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
                 ) ?: throw IllegalStateException("Android tidak dapat membuat VirtualDisplay untuk frame software")
                 virtualDisplay = display
+                displayName = display.display.name
 
                 val dialog = Presentation(context, display.display)
+                activePresentation = dialog
+                presentation = dialog
                 dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
                 val exportWindow = dialog.window
                     ?: throw IllegalStateException("Window GPU ImageReader tidak tersedia")
-                // Request GPU acceleration on this Presentation Window before setContentView.
+                // Request GPU acceleration on the Presentation Window before setContentView.
                 exportWindow.setFlags(
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
                 )
+                exportWindow.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                exportWindow.setDimAmount(0f)
+                exportWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+
                 val view = WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     setBackgroundColor(Color.TRANSPARENT)
                     addJavascriptInterface(bridge, BRIDGE_NAME)
                 }
+                activeWebView = view
+                webView = view
                 dialog.setContentView(
                     view,
                     FrameLayout.LayoutParams(
@@ -117,26 +132,21 @@ internal class WebViewImageReaderCapture(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 )
-                webView = view
-                presentation = dialog
-                dialog.window?.apply {
-                    setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                    setDimAmount(0f)
-                    clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                    decorView.setBackgroundColor(Color.TRANSPARENT)
-                }
-
-                // Match the SurfaceTexture capture path: do not inspect GPU state
-                // until the WebView is actually attached and has completed layout.
-                PresentationWebViewLifecycle.showAndAwaitHardwareAcceleration(
-                    presentation = dialog,
-                    webView = view,
-                    width = width,
-                    height = height,
-                    operation = "GPU WebView ImageReader",
-                    displayName = display.display.name
-                )
             }
+
+            // This wait runs on the render worker while Android executes show/layout on main.
+            PresentationWebViewLifecycle.showAndAwaitHardwareAcceleration(
+                presentation = requireNotNull(activePresentation) {
+                    "Presentation GPU ImageReader tidak berhasil dibuat"
+                },
+                webView = requireNotNull(activeWebView) {
+                    "WebView GPU ImageReader tidak berhasil dibuat"
+                },
+                width = width,
+                height = height,
+                operation = "GPU WebView ImageReader",
+                displayName = requireNotNull(displayName)
+            )
         } catch (error: Throwable) {
             release()
             throw error
