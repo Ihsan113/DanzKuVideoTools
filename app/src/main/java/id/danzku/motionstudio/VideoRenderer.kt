@@ -55,6 +55,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         outputFormat: String,
         playbackSpeed: Double,
         encodePreset: String,
+        cpuThreads: Int = 0,
         onProgress: (Int, String) -> Unit
     ): RenderResult {
         val mime = when (codec) {
@@ -80,14 +81,14 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 )
                 return SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, hardwareError.message, onProgress
+                    playbackSpeed, encodePreset, cpuThreads, hardwareError.message, onProgress
                 )
             }
         }
 
         return SoftwareFallbackRenderer(context, webView).render(
             html, width, height, seconds, fps, codec, bitrate, outputFormat,
-            playbackSpeed, encodePreset, null, onProgress
+            playbackSpeed, encodePreset, cpuThreads, null, onProgress
         )
     }
 
