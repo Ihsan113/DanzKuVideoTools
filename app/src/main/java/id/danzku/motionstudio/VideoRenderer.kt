@@ -55,6 +55,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         encodePreset: String,
         cpuThreads: Int = 0,
         forceSoftware: Boolean = false,
+        onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
     ): RenderResult {
         val mime = when (codec) {
@@ -67,59 +68,70 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         require(playbackSpeed in 0.25..4.0) { "Kecepatan video harus 0,25×–4×" }
         require(encodePreset in listOf("ultrafast", "veryfast", "medium")) { "Preset render tidak valid" }
 
+        onLog("Render request · " + width + "×" + height + " · " + seconds + " s · " + fps + " FPS · speed=" + playbackSpeed + "×")
+        onLog("Format=" + outputFormat + " · codec=" + codec + " · bitrate=" + bitrate + " · preset=" + encodePreset)
         if (forceSoftware) {
+            onLog("Engine=Software (forced)")
             onProgress(0, "Software encoder dipilih · tidak mencoba hardware")
             return SoftwareFallbackRenderer(context, webView).render(
                 html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                playbackSpeed, encodePreset, cpuThreads, "Software dipilih manual", onProgress
+                playbackSpeed, encodePreset, cpuThreads, "Software dipilih manual", onLog, onProgress
             )
         }
 
         if (outputFormat == "MP4" && codec != "VP9") {
+            onLog("Engine=Auto · starting MediaCodec Surface preflight")
             onProgress(0, "Preflight hardware · menguji pipeline Surface dan finalisasi MP4")
             val probeFrames = minOf(2, (seconds * fps).coerceAtLeast(1))
             val probe = try {
                 renderHardware(
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
+                    onLog = onLog,
                     onProgress = { _, _ -> },
                     frameLimit = probeFrames
                 )
             } catch (preflightError: Exception) {
                 val reason = preflightError.cause?.message ?: preflightError.message
                     ?: "Preflight hardware tidak berhasil"
+                onLog("Hardware preflight failed: " + preflightError.stackTraceToString())
                 onProgress(
                     0,
                     "Preflight hardware gagal · mulai CPU dari frame pertama"
                 )
                 return SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, cpuThreads, reason, onProgress
+                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress
                 )
             }
 
+            onLog("Hardware preflight passed · temporary probe deleted")
             probe.file.delete()
             onProgress(0, "Preflight berhasil · render utama dikunci ke hardware")
             return try {
                 renderHardware(
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
+                    onLog = onLog,
                     onProgress = onProgress,
                     frameLimit = null
                 )
             } catch (mainRenderError: Exception) {
+                onLog("Hardware render failed: " + mainRenderError.stackTraceToString())
                 if (mainRenderError is HardwareRenderFailureException) throw mainRenderError
                 throw HardwareRenderFailureException(mainRenderError)
             }
         }
 
+        onLog("Selected pipeline requires software encoder for " + outputFormat + " / " + codec)
         return SoftwareFallbackRenderer(context, webView).render(
             html, width, height, seconds, fps, codec, bitrate, outputFormat,
-            playbackSpeed, encodePreset, cpuThreads, null, onProgress
+            playbackSpeed, encodePreset, cpuThreads, null, onLog, onProgress
         )
     }
 
     private fun renderHardware(
         html: String, width: Int, height: Int, seconds: Int, fps: Int,
         mime: String, bitrate: Int, playbackSpeed: Double,
+        onLog: (String) -> Unit,
         onProgress: (Int, String) -> Unit,
         frameLimit: Int? = null
     ): RenderResult {
@@ -159,11 +171,13 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         val output = File(context.cacheDir, "danzku-" + System.currentTimeMillis() + ".mp4")
 
         try {
+            onLog("Preparing WebView capture and encoder Surface")
             val encoder = try {
-                createSurfaceEncoder(width, height, fps, bitrate, mime)
+                createSurfaceEncoder(width, height, fps, bitrate, mime, onLog)
             } catch (setupError: Throwable) {
                 throw HardwareEncoderSetupException(setupError)
             }
+            onLog("Selected encoder: " + encoder.info.name + " · hardware=" + encoder.hardware)
             codec = encoder.codec
             inputSurface = encoder.surface
             codecStarted = true
@@ -176,6 +190,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             for (index in 0 until totalFrames) {
                 val ptsUs = index * 1_000_000L / fps
                 frameCapture.captureFrame(index.toDouble() / fps * playbackSpeed, frame)
+                if (index == 0) onLog("First HTML frame captured and sent through EGL")
                 egl.drawFrame(frame, ptsUs * 1000L)
                 val state = drain(codec, muxer, info, false, trackIndex, muxerStarted)
                 trackIndex = state.track
@@ -186,6 +201,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 }
             }
 
+            onLog("All frames submitted · sending encoder EOS")
             onProgress(95, "Semua frame terkirim · finalisasi hardware encoder")
             codec.signalEndOfInputStream()
             var eos = false
@@ -207,9 +223,11 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             if (!output.exists() || output.length() < minimumOutputBytes) {
                 throw IllegalStateException("MP4 hardware tidak valid setelah finalisasi")
             }
+            onLog("Hardware output validated · " + output.length() + " bytes")
             if (frameLimit == null) onProgress(100, "Render hardware selesai · MP4 terverifikasi")
             return RenderResult(output, encoder.info.name, encoder.hardware, width, height, fps, bitrate, "MP4", playbackSpeed)
         } catch (t: Throwable) {
+            onLog("Hardware pipeline exception: " + t.stackTraceToString())
             output.delete()
             if (t is HardwareEncoderSetupException || t is HardwareRenderFailureException) throw t
             throw HardwareRenderFailureException(t)
@@ -232,7 +250,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
     private data class EncoderChoice(val codec: MediaCodec, val surface: Surface, val info: MediaCodecInfo, val hardware: Boolean)
 
     private fun createSurfaceEncoder(
-        width: Int, height: Int, fps: Int, bitrate: Int, mime: String
+        width: Int, height: Int, fps: Int, bitrate: Int, mime: String,
+        onLog: (String) -> Unit
     ): EncoderChoice {
         data class Candidate(val info: MediaCodecInfo, val hw: Boolean, val advertised: Boolean, val bitrateMode: Int)
         val candidates = mutableListOf<Candidate>()
@@ -282,12 +301,14 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                     setInteger(MediaFormat.KEY_BITRATE_MODE, candidate.bitrateMode)
                 }
+                onLog("Trying encoder candidate: " + candidate.info.name + " · hardware=" + candidate.hw + " · bitrateMode=" + candidate.bitrateMode)
                 mediaCodec = MediaCodec.createByCodecName(candidate.info.name)
                 mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 surface = mediaCodec.createInputSurface()
                 mediaCodec.start()
                 return EncoderChoice(mediaCodec, surface, candidate.info, candidate.hw)
             } catch (t: Throwable) {
+                onLog("Encoder candidate failed: " + candidate.info.name + " · " + (t.message ?: t.javaClass.simpleName))
                 errors.add(candidate.info.name + ": " + (t.message ?: t.javaClass.simpleName))
                 try { surface?.release() } catch (_: Throwable) { }
                 try { mediaCodec?.release() } catch (_: Throwable) { }
