@@ -2619,14 +2619,18 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         preview.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 previewPageReady = true
-                if (previewIsPlaying) {
-                    startPreviewPlayback(previewStartPositionMs)
+                val restoredPosition = if (previewIsPlaying) {
+                    previewStartPositionMs
                 } else {
-                    val restoredPosition = currentPreviewPositionMs()
+                    currentPreviewPositionMs()
+                }
+                if (previewIsPlaying) {
+                    startPreviewPlayback(restoredPosition)
+                } else {
                     seekPreviewAnimation(restoredPosition / 1000.0, resume = false)
                     updateTimelinePosition(restoredPosition)
                 }
-                applyProjectSettingsToPreview(previewStartPositionMs / 1000.0)
+                applyProjectSettingsToPreview(restoredPosition / 1000.0)
             }
         }
         preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
