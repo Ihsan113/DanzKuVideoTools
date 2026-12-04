@@ -96,6 +96,15 @@ internal class WebViewSurfaceCapture(
 
                 val exportPresentation = Presentation(context, display.display)
                 exportPresentation.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val exportWindow = exportPresentation.window
+                    ?: throw IllegalStateException("Window GPU WebView tidak tersedia")
+                // A Presentation is a separate Window. The application manifest flag
+                // does not reliably configure this secondary-display Window on OEM builds.
+                // Request GPU acceleration before attaching the WebView content.
+                exportWindow.setFlags(
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                )
                 val exportWebView = WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
