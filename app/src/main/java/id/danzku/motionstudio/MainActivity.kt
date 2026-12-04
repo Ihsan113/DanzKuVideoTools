@@ -1741,8 +1741,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val color = normalizeHexColor(selectedBackgroundColor) ?: "#071321"
         val overrideCss = when (mode) {
             "Solid" -> """
-                html, body { background-color: $color !important; }
-                #danzku-stage { background-color: $color !important; }
+                html, body, #danzku-stage { background-color: $color !important; }
+                html, body, #danzku-stage { background-image: none !important; }
+                body > .bg, body > .background, body > .background-layer,
+                #danzku-stage > .bg, #danzku-stage > .background, #danzku-stage > .background-layer {
+                    display: none !important;
+                }
             """.trimIndent()
             "Green Screen" -> """
                 html, body, #danzku-stage {
@@ -1751,13 +1755,22 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 }
                 body::before, body::after, #danzku-stage::before, #danzku-stage::after {
                     background-image: none !important;
+                    box-shadow: none !important;
+                }
+                body > .bg, body > .background, body > .background-layer,
+                #danzku-stage > .bg, #danzku-stage > .background, #danzku-stage > .background-layer {
+                    display: none !important;
                 }
             """.trimIndent()
             else -> ""
         }
         val injected = """
             <style id="danzku-project-overrides">
-                :root { --danzku-project-background: $color; }
+                :root {
+                    --danzku-project-background: $color;
+                    --danzku-project-duration: ${projectSettings.durationSeconds}s;
+                    --danzku-project-playback-speed: ${projectSettings.playbackSpeed};
+                }
                 $overrideCss
             </style>
             <script id="danzku-project-settings" type="application/json">$settings</script>
@@ -1765,11 +1778,23 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 (function(){
                     var settings = $settings;
                     window.__DANZKU_PROJECT_SETTINGS__ = settings;
+                    window.__DANZKU_PROJECT_DURATION__ = settings.durationSeconds;
+                    window.__DANZKU_PROJECT_PLAYBACK_SPEED__ = settings.playbackSpeed;
                     document.documentElement.setAttribute('data-danzku-background-mode', settings.backgroundMode);
                     document.documentElement.style.setProperty('--danzku-project-background', settings.backgroundColor);
+                    document.documentElement.style.setProperty('--danzku-project-duration', settings.durationSeconds + 's');
+                    document.documentElement.style.setProperty('--danzku-project-playback-speed', String(settings.playbackSpeed));
                     if (document.body) {
                         document.body.setAttribute('data-danzku-background-mode', settings.backgroundMode);
                         document.body.style.setProperty('--danzku-project-background', settings.backgroundColor);
+                    }
+                    var announceSettings = function() {
+                        window.dispatchEvent(new CustomEvent('danzku:project-settings', { detail: settings }));
+                    };
+                    if (document.readyState === 'loading') {
+                        document.addEventListener('DOMContentLoaded', announceSettings, { once: true });
+                    } else {
+                        announceSettings();
                     }
                 })();
             </script>
@@ -2139,6 +2164,8 @@ PROJECT EDITABILITY RULES — MUST FOLLOW
 4. When background mode is Green Screen, make the stage background a perfectly flat, solid color with no gradient, texture, shadows, or animated background; scene objects and typography remain layered above it.
 5. Make the scene duration compatible with the supplied $selectedDuration seconds and playback speed $selectedPlaybackSpeed. The Editor may later change these values without requiring the artwork layout to be rebuilt.
 6. Preserve the metadata when editing or returning the HTML. Do not rename the script id or schema.
+7. On startup, read window.__DANZKU_PROJECT_SETTINGS__, window.__DANZKU_PROJECT_DURATION__, and window.__DANZKU_PROJECT_PLAYBACK_SPEED__. Listen for the danzku:project-settings event and update the composition when the Editor sends new settings.
+8. Use window.__DANZKU_PROJECT_DURATION__ and CSS variable --danzku-project-duration for time-aware scene behavior. Use window.__DANZKU_PROJECT_PLAYBACK_SPEED__ only as project metadata; renderAt(timeSeconds) must remain a pure absolute-time function.
 
 RESPONSIVE CANVAS RULES — MUST FOLLOW
 1. The animation stage must always fill the browser viewport: html, body and the root stage use width:100%; height:100%; margin:0; overflow:hidden. Do not hardcode a 1920×1080 page size or assume the viewport is 16:9.
