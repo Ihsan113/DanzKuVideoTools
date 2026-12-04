@@ -45,7 +45,7 @@ private data class EglFrameMetrics(val textureAcquireMs: Double, val drawMs: Dou
 
 private class HardwareRenderFailureException(cause: Throwable) :
     IllegalStateException(
-        "Hardware gagal pada render utama setelah preflight. Tidak ada fallback otomatis agar pekerjaan tidak diulang diam-diam. Pilih Software di halaman Ekspor lalu render ulang.",
+        "Hardware render gagal. Tidak ada fallback otomatis agar pilihan Hardware tidak diam-diam berubah menjadi Software. Periksa log atau pilih Auto/Software.",
         cause
     )
 
@@ -63,6 +63,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         encodePreset: String,
         cpuThreads: Int = 0,
         forceSoftware: Boolean = false,
+        forceHardware: Boolean = false,
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
     ): RenderResult {
@@ -71,6 +72,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             "VP9" -> MediaFormat.MIMETYPE_VIDEO_VP9
             else -> MediaFormat.MIMETYPE_VIDEO_AVC
         }
+        require(!(forceSoftware && forceHardware)) { "Pilih satu render engine saja" }
         require(outputFormat in listOf("MP4", "MOV", "WebM")) { "Format output tidak didukung" }
         require(codec in listOf("H.264", "H.265", "VP9")) { "Codec tidak didukung" }
         require(playbackSpeed in 0.25..4.0) { "Kecepatan video harus 0,25×–4×" }
@@ -85,6 +87,27 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 html, width, height, seconds, fps, codec, bitrate, outputFormat,
                 playbackSpeed, encodePreset, cpuThreads, "Software dipilih manual", onLog, onProgress
             )
+        }
+
+        if (forceHardware) {
+            require(outputFormat == "MP4" && codec != "VP9") {
+                "Mode Hardware saat ini mendukung MP4 dengan H.264 atau H.265. Untuk MOV/WebM/VP9 gunakan Auto atau Software."
+            }
+            onLog("Engine=Hardware (forced) · software codec and FFmpeg fallback disabled")
+            onProgress(0, "Menyiapkan WebView GPU dan MediaCodec hardware…")
+            return try {
+                renderHardware(
+                    html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
+                    onLog = onLog,
+                    onProgress = onProgress,
+                    frameLimit = null,
+                    requireHardwareEncoder = true
+                )
+            } catch (hardwareError: Exception) {
+                onLog("Forced hardware render failed: " + hardwareError.stackTraceToString())
+                if (hardwareError is HardwareRenderFailureException) throw hardwareError
+                throw HardwareRenderFailureException(hardwareError)
+            }
         }
 
         if (outputFormat == "MP4" && codec != "VP9") {
@@ -141,7 +164,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         mime: String, bitrate: Int, playbackSpeed: Double,
         onLog: (String) -> Unit,
         onProgress: (Int, String) -> Unit,
-        frameLimit: Int? = null
+        frameLimit: Int? = null,
+        requireHardwareEncoder: Boolean = false
     ): RenderResult {
         require(width >= 320 && height >= 320 && width % 2 == 0 && height % 2 == 0) { "Dimensi harus minimal 320 px dan genap" }
         require(seconds in 1..30) { "Durasi lokal harus 1–30 detik" }
@@ -162,7 +186,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         try {
             onLog("Preparing hardware-accelerated WebView SurfaceTexture and encoder Surface")
             val encoder = try {
-                createSurfaceEncoder(width, height, fps, bitrate, mime, onLog)
+                createSurfaceEncoder(width, height, fps, bitrate, mime, requireHardwareEncoder, onLog)
             } catch (setupError: Throwable) {
                 throw HardwareEncoderSetupException(setupError)
             }
@@ -285,9 +309,16 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
 
     private fun createSurfaceEncoder(
         width: Int, height: Int, fps: Int, bitrate: Int, mime: String,
+        requireHardwareEncoder: Boolean,
         onLog: (String) -> Unit
     ): EncoderChoice {
-        data class Candidate(val info: MediaCodecInfo, val hw: Boolean, val advertised: Boolean, val bitrateMode: Int)
+        data class Candidate(
+            val info: MediaCodecInfo,
+            val hw: Boolean,
+            val sizeRateSupported: Boolean,
+            val bitrateSupported: Boolean,
+            val bitrateMode: Int
+        )
         val candidates = mutableListOf<Candidate>()
         for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
             if (!info.isEncoder || info.supportedTypes.none { it.equals(mime, true) }) continue
@@ -295,9 +326,24 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 val caps = info.getCapabilitiesForType(mime)
                 if (!caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)) continue
                 val video = caps.videoCapabilities ?: continue
-                val sizeRateOk = video.areSizeAndRateSupported(width, height, fps.toDouble())
-                val bitrateOk = try { video.bitrateRange.contains(bitrate) } catch (_: Throwable) { true }
-                if (!sizeRateOk || !bitrateOk) continue
+                // Several vendor MediaCodec implementations under-report their advertised capabilities.
+                // Rank those declarations, but let configure/start be the final support test.
+                val sizeRateOk = try {
+                    video.areSizeAndRateSupported(width, height, fps.toDouble())
+                } catch (_: Throwable) {
+                    false
+                }
+                val bitrateOk = try {
+                    video.bitrateRange.contains(bitrate)
+                } catch (_: Throwable) {
+                    false
+                }
+                val hw = if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else
+                    !(info.name.startsWith("OMX.google.", true) || info.name.startsWith("c2.android.", true))
+                if (requireHardwareEncoder && !hw) {
+                    onLog("Skipping non-hardware encoder: " + info.name)
+                    continue
+                }
 
                 val encoderCaps = caps.encoderCapabilities
                 val bitrateMode = when {
@@ -309,19 +355,25 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                         MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ
                     else -> continue
                 }
-                val hw = if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else
-                    !(info.name.startsWith("OMX.google.", true) || info.name.startsWith("c2.android.", true))
-                candidates.add(Candidate(info, hw, true, bitrateMode))
+                candidates.add(Candidate(info, hw, sizeRateOk, bitrateOk, bitrateMode))
+                onLog(
+                    "Encoder candidate · " + info.name +
+                        " · hardware=" + hw +
+                        " · advertisedSizeFps=" + sizeRateOk +
+                        " · advertisedBitrate=" + bitrateOk +
+                        " · surface=true"
+                )
             } catch (_: Throwable) { }
         }
         if (candidates.isEmpty()) {
-            throw IllegalStateException("Tidak ada encoder Surface yang terdaftar untuk " + mime + ". Coba codec lain atau turunkan resolusi/FPS.")
+            val requirement = if (requireHardwareEncoder) " hardware" else ""
+            throw IllegalStateException("Tidak ada encoder" + requirement + " Surface untuk " + mime + ". Codec ini atau resolusi/FPS/bitrate tidak didukung perangkat.")
         }
 
         val ordered = candidates.sortedWith(
-            compareByDescending<Candidate> { it.hw && it.advertised }
-                .thenByDescending { it.hw }
-                .thenByDescending { it.advertised }
+            compareByDescending<Candidate> { it.hw }
+                .thenByDescending { it.sizeRateSupported }
+                .thenByDescending { it.bitrateSupported }
         )
         val errors = mutableListOf<String>()
         for (candidate in ordered) {
@@ -335,7 +387,13 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                     setInteger(MediaFormat.KEY_BITRATE_MODE, candidate.bitrateMode)
                 }
-                onLog("Trying encoder candidate: " + candidate.info.name + " · hardware=" + candidate.hw + " · bitrateMode=" + candidate.bitrateMode)
+                onLog(
+                    "Trying encoder candidate: " + candidate.info.name +
+                        " · hardware=" + candidate.hw +
+                        " · advertisedSizeFps=" + candidate.sizeRateSupported +
+                        " · advertisedBitrate=" + candidate.bitrateSupported +
+                        " · bitrateMode=" + candidate.bitrateMode
+                )
                 mediaCodec = MediaCodec.createByCodecName(candidate.info.name)
                 mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 surface = mediaCodec.createInputSurface()
