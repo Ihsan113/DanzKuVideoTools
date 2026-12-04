@@ -198,15 +198,23 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val sourceActions = horizontal()
         val update = button("Update preview", true)
         update.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
-        val import = button("Import .html", false)
-        import.setOnClickListener { importHtml() }
+        val importButton = button("Import .html", false)
+        importButton.setOnClickListener { importHtml() }
         sourceActions.addView(update, LinearLayout.LayoutParams(0, dp(42), 1f))
         sourceActions.addView(spaceWidth(8))
-        sourceActions.addView(import, LinearLayout.LayoutParams(0, dp(42), 1f))
+        sourceActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f))
         editorPanel.addView(space(8))
         editorPanel.addView(sourceActions)
         sourceCard.addView(editorPanel)
         page.addView(sourceCard)
+        page.addView(space(10))
+
+        val presetCard = card()
+        presetCard.addView(sectionHead("QUICK PRESETS", "ONE TAP"))
+        addChoiceGroup(presetCard, "quickPreset", listOf("Fast", "Balanced", "Quality"), "Balanced") {
+            applyPreset(it)
+        }
+        page.addView(presetCard)
         page.addView(space(10))
 
         val exportCard = card()
@@ -322,6 +330,13 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         exportCard.addView(label("Video codec", 12, textSecondary, true))
         addChoiceGroup(exportCard, "codec", listOf("Auto", "H.264", "H.265", "VP9"), selectedCodec) {
             selectedCodec = it
+            if (it == "VP9" && selectedFormat != "WebM") {
+                selectedFormat = "WebM"
+                setChoice("format", "WebM")
+            } else if (it != "VP9" && it != "Auto" && selectedFormat == "WebM") {
+                selectedFormat = "MP4"
+                setChoice("format", "MP4")
+            }
         }
         exportCard.addView(space(12))
 
@@ -415,22 +430,27 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             else -> Triple("1080p", 30, 12)
         }
         selectedResolution = preset.first
+        selectedRatio = "16:9"
         selectedFps = preset.second.toString()
         selectedRenderSpeed = when (name) {
             "Fast" -> "Fast"
             "Quality" -> "Quality"
             else -> "Balanced"
         }
-        setChoice("resolution", selectedResolution)
-        setChoice("fps", selectedFps)
-        setChoice("renderSpeed", selectedRenderSpeed)
-        setChoice("bitrate", preset.third.toString())
-        bitrateInput.setText(preset.third.toString())
-        fpsInput.setText(selectedFps)
+        selectedVideoSpeed = "1×"
         selectedFormat = "MP4"
         selectedCodec = "Auto"
+        setChoice("resolution", selectedResolution)
+        setChoice("ratio", selectedRatio)
+        setChoice("fps", selectedFps)
+        setChoice("renderSpeed", selectedRenderSpeed)
+        setChoice("videoSpeed", selectedVideoSpeed)
+        setChoice("bitrate", preset.third.toString())
         setChoice("format", selectedFormat)
         setChoice("codec", selectedCodec)
+        bitrateInput.setText(preset.third.toString())
+        fpsInput.setText(selectedFps)
+        speedInput.setText("1.0")
         updateCustomRows()
         toast(name + " preset diterapkan")
     }
