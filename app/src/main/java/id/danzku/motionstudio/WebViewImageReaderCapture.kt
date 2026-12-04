@@ -34,7 +34,11 @@ internal data class ImageReaderCaptureMetrics(
     val visualCommitMs: Double,
     val imageWaitMs: Double,
     val bitmapCopyMs: Double,
-    val totalMs: Double
+    val totalMs: Double,
+    val imageBufferUpdated: Boolean? = null,
+    val hasRenderAt: Boolean? = null,
+    val renderAtCalled: Boolean? = null,
+    val cssAnimationCount: Int = -1
 )
 
 /**
@@ -71,11 +75,16 @@ internal class WebViewImageReaderCapture(
         val error: AtomicReference<Throwable?> = AtomicReference(null),
         var jsReadyNs: Long = 0L,
         var visualReadyNs: Long = 0L,
-        var serialBeforeRequest: Long = -1L
+        var serialBeforeRequest: Long = -1L,
+        var hasRenderAt: Boolean = false,
+        var renderAtCalled: Boolean = false,
+        var cssAnimationCount: Int = 0
     )
 
-    private val bridge = RenderBridge { id, error ->
-        mainHandler.post { onFrameReady(id, error) }
+    private val bridge = RenderBridge { id, error, hasRenderAt, renderAtCalled, cssAnimationCount ->
+        mainHandler.post {
+            onFrameReady(id, error, hasRenderAt, renderAtCalled, cssAnimationCount)
+        }
     }
 
     init {
@@ -210,10 +219,14 @@ internal class WebViewImageReaderCapture(
                 window.__DANZKU_EXPORT_CAPTURE__ = true;
                 if (typeof window.pauseDanzkuPreview === 'function') window.pauseDanzkuPreview();
                 window.__DANZKU_RENDER_TIME__ = t;
-                if (document.getAnimations) document.getAnimations({subtree:true}).forEach(function(a) {
-                  a.pause(); a.currentTime = t * 1000;
+                var cssAnimations = document.getAnimations
+                  ? document.getAnimations({subtree:true}) : [];
+                var hasRenderAt = typeof window.renderAt === 'function';
+                cssAnimations.forEach(function(a) {
+                  a.pause();
+                  a.currentTime = t * 1000;
                 });
-                var originalRenderAt = typeof window.renderAt === 'function' ? window.renderAt : null;
+                var originalRenderAt = hasRenderAt ? window.renderAt : null;
                 var renderAtCalled = false, renderAtError = null;
                 if (originalRenderAt) window.renderAt = function(frameTime) {
                   renderAtCalled = true;
@@ -222,13 +235,18 @@ internal class WebViewImageReaderCapture(
                 };
                 try {
                   window.dispatchEvent(new CustomEvent('danzku:frame', {detail:{time:t}}));
-                  if (originalRenderAt && !renderAtCalled) originalRenderAt.call(window, t);
+                  if (originalRenderAt && !renderAtCalled) {
+                    renderAtCalled = true;
+                    originalRenderAt.call(window, t);
+                  }
                   if (renderAtError) throw renderAtError;
                 } finally { if (originalRenderAt) window.renderAt = originalRenderAt; }
-                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, null);
+                window.__DANZKU_NATIVE_RENDER__.onFrameReady(
+                  id, null, hasRenderAt, renderAtCalled, cssAnimations.length
+                );
               } catch (e) {
                 var message = e && (e.stack || e.message) ? (e.stack || e.message) : String(e);
-                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, message);
+                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, message, false, false, 0);
               }
             })(TIME_VALUE, FRAME_ID);
         """.trimIndent().replace("TIME_VALUE", timeLiteral).replace("FRAME_ID", frame.id.toString())
@@ -256,10 +274,15 @@ internal class WebViewImageReaderCapture(
             val waitStart = System.nanoTime()
             // ImageReader can legitimately emit no new image for an unchanged frame.
             // Reuse the last Bitmap in that case instead of stalling software export.
-            val image = awaitImageAfter(
-                frame.serialBeforeRequest,
-                minOf(120L, TimeUnit.SECONDS.toMillis(timeoutSeconds))
-            )
+            val hasAnimationDriver = frame.hasRenderAt || frame.cssAnimationCount > 0
+            val pixelCount = width.toLong() * height.toLong()
+            val imageWaitTimeoutMs = when {
+                !hasAnimationDriver -> 120L
+                pixelCount >= 8_294_400L -> 900L
+                pixelCount >= 2_073_600L -> 600L
+                else -> 350L
+            }.coerceAtMost(TimeUnit.SECONDS.toMillis(timeoutSeconds))
+            val image = awaitImageAfter(frame.serialBeforeRequest, imageWaitTimeoutMs)
             val imageWaitMs = (System.nanoTime() - waitStart) / 1_000_000.0
             val copyStart = System.nanoTime()
             val copyMs = if (image != null) {
@@ -276,7 +299,11 @@ internal class WebViewImageReaderCapture(
                 ((visual - js).coerceAtLeast(0L)) / 1_000_000.0,
                 imageWaitMs,
                 copyMs,
-                ((end - frame.startNs).coerceAtLeast(0L)) / 1_000_000.0
+                ((end - frame.startNs).coerceAtLeast(0L)) / 1_000_000.0,
+                imageBufferUpdated = image != null,
+                hasRenderAt = frame.hasRenderAt,
+                renderAtCalled = frame.renderAtCalled,
+                cssAnimationCount = frame.cssAnimationCount
             )
         } finally {
             pending.compareAndSet(frame, null)
@@ -376,9 +403,9 @@ internal class WebViewImageReaderCapture(
             throw IllegalStateException("Stride ImageReader tidak valid")
         }
 
-        // ImageReader delivers RGBA bytes. Bitmap.Config.ARGB_8888 expects
-        // native ARGB pixels, so swap red/blue while packing native 32-bit words.
-        // This also handles padded row strides without a second conversion pass.
+        // ImageReader RGBA bytes, read as a native little-endian Int, already match
+        // Android's Bitmap.copyPixelsFromBuffer packing for ARGB_8888:
+        // A<<24 | B<<16 | G<<8 | R. Do not swap red/blue here.
         val source = plane.buffer.duplicate().order(java.nio.ByteOrder.nativeOrder())
         val base = source.position() + crop.top * rowStride + crop.left * pixelStride
         val bytesLong = width.toLong() * height.toLong() * 4L
@@ -401,11 +428,8 @@ internal class WebViewImageReaderCapture(
         for (y in 0 until height) {
             val rowOffset = base + y * rowStride
             for (x in 0 until width) {
-                val rgba = source.getInt(rowOffset + x * pixelStride)
-                val argb = (rgba and 0xFF00FF00.toInt()) or
-                    ((rgba and 0x000000FF) shl 16) or
-                    ((rgba ushr 16) and 0x000000FF)
-                outputPixels.put(argb)
+                val nativeArgb8888 = source.getInt(rowOffset + x * pixelStride)
+                outputPixels.put(nativeArgb8888)
             }
         }
         compact.position(0)
@@ -413,10 +437,19 @@ internal class WebViewImageReaderCapture(
         bitmap.copyPixelsFromBuffer(compact)
     }
 
-    private fun onFrameReady(id: Long, message: String?) {
+    private fun onFrameReady(
+        id: Long,
+        message: String?,
+        hasRenderAt: Boolean,
+        renderAtCalled: Boolean,
+        cssAnimationCount: Int
+    ) {
         val frame = pending.get() ?: return
         if (frame.id != id) return
         frame.jsReadyNs = System.nanoTime()
+        frame.hasRenderAt = hasRenderAt
+        frame.renderAtCalled = renderAtCalled
+        frame.cssAnimationCount = cssAnimationCount
         if (!message.isNullOrBlank()) {
             finish(frame, IllegalStateException("JavaScript gagal merender frame GPU: " + message.take(500)))
             return
@@ -477,9 +510,19 @@ internal class WebViewImageReaderCapture(
         failure.get()?.let { throw IllegalStateException(operation + " gagal", it) }
     }
 
-    private class RenderBridge(private val onReady: (Long, String?) -> Unit) {
+    private class RenderBridge(
+        private val onReady: (Long, String?, Boolean, Boolean, Int) -> Unit
+    ) {
         @JavascriptInterface
-        fun onFrameReady(requestId: Long, error: String?) { onReady(requestId, error) }
+        fun onFrameReady(
+            requestId: Long,
+            error: String?,
+            hasRenderAt: Boolean,
+            renderAtCalled: Boolean,
+            cssAnimationCount: Int
+        ) {
+            onReady(requestId, error, hasRenderAt, renderAtCalled, cssAnimationCount)
+        }
     }
 
     private companion object {
