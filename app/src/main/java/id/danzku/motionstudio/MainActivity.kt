@@ -84,6 +84,25 @@ class MainActivity : Activity() {
     private lateinit var previewPlayPauseButton: Button
     private lateinit var promptIdeaInput: EditText
     private lateinit var promptOutputInput: EditText
+    private lateinit var promptCustomWidthInput: EditText
+    private lateinit var promptCustomHeightInput: EditText
+    private lateinit var promptRatioNumeratorInput: EditText
+    private lateinit var promptRatioDenominatorInput: EditText
+    private lateinit var promptBackgroundHexInput: EditText
+    private lateinit var promptBackgroundPreview: View
+    private lateinit var promptDurationInput: EditText
+    private lateinit var promptDurationSeek: android.widget.SeekBar
+    private lateinit var promptDurationLabel: TextView
+    private lateinit var promptSpeedInput: EditText
+    private lateinit var promptCustomSizeRow: LinearLayout
+    private lateinit var promptCustomRatioRow: LinearLayout
+    private lateinit var promptCustomSpeedRow: LinearLayout
+    private var promptVisualStyle = "3D modern"
+    private var promptMood = "Premium"
+    private var promptMotion = "Smooth cinematic"
+    private var promptCamera = "Push-in halus"
+    private var promptLighting = "Soft studio"
+    private var promptTypography = "Minimal"
     private var selectedPromptTemplate = "Motion graphics modern"
     private val previewHandler = Handler(Looper.getMainLooper())
     private var previewIsPlaying = false
@@ -637,7 +656,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         projectCard.addView(label("Kecepatan animasi", 11, textSecondary, true))
         addChoiceGroup(
             projectCard, "videoSpeed",
-            listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "Custom"),
+            listOf("0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×", "Custom"),
             selectedVideoSpeed
         ) {
             selectedVideoSpeed = it
@@ -729,23 +748,22 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             cornerRadius = dp(20).toFloat()
             setStroke(dp(1), Color.rgb(37, 91, 117))
         }
-        intro.addView(label("RESPONSIVE PROMPT BUILDER", 10, cyan, true))
+        intro.addView(label("PROMPT STUDIO · VISUAL CONTROLS", 10, cyan, true))
         intro.addView(space(7))
-        intro.addView(label("Buat prompt. Salin. Bangun motion.", 19, textPrimary, true))
+        intro.addView(label("Atur dengan tombol, prompt jadi otomatis.", 19, textPrimary, true))
         intro.addView(space(6))
         intro.addView(label(
-            "Pilih gaya, tulis ide kamu, lalu buat instruksi lengkap untuk AI coding. Prompt mengikuti setelan ekspor aktif.",
+            "Pilih tampilan, gerakan, ukuran, warna, dan durasi di bawah. Prompt akan dirakit otomatis tanpa perlu mengedit instruksi panjang.",
             11, textSecondary, false
         ))
         content.addView(intro)
         content.addView(space(13))
 
         val templateCard = card()
-        templateCard.addView(sectionTitle("1. Pilih template", "6 GAYA"))
+        templateCard.addView(sectionTitle("1. Tujuan video", "TEMPLATE"))
         templateCard.addView(space(8))
         addChoiceGroup(
-            templateCard,
-            "promptTemplate",
+            templateCard, "promptTemplate",
             listOf("Motion", "Logo", "Typography", "Loop", "Product", "Social"),
             "Motion"
         ) { shortName ->
@@ -755,11 +773,345 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(templateCard)
         content.addView(space(10))
 
+        val creativeCard = card()
+        creativeCard.addView(sectionTitle("2. Tampilan & karakter", "PILIHAN VISUAL"))
+        creativeCard.addView(space(8))
+        creativeCard.addView(label("Gaya visual", 11, textSecondary, true))
+        addChoiceGroup(
+            creativeCard, "promptVisualStyle",
+            listOf("3D modern", "2D vector", "Minimal", "Futuristic", "Paper cut", "Abstract"),
+            promptVisualStyle
+        ) {
+            promptVisualStyle = it
+            refreshPromptOutput()
+        }
+        creativeCard.addView(space(10))
+        creativeCard.addView(label("Suasana", 11, textSecondary, true))
+        addChoiceGroup(
+            creativeCard, "promptMood",
+            listOf("Premium", "Playful", "Luxury", "Tech", "Calm", "Energetic"),
+            promptMood
+        ) {
+            promptMood = it
+            refreshPromptOutput()
+        }
+        creativeCard.addView(space(10))
+        creativeCard.addView(label("Gerakan utama", 11, textSecondary, true))
+        addChoiceGroup(
+            creativeCard, "promptMotion",
+            listOf("Smooth cinematic", "Bounce", "Morphing", "Parallax", "Kinetic", "Seamless loop"),
+            promptMotion
+        ) {
+            promptMotion = it
+            refreshPromptOutput()
+        }
+        creativeCard.addView(space(10))
+        creativeCard.addView(label("Gerakan kamera", 11, textSecondary, true))
+        addChoiceGroup(
+            creativeCard, "promptCamera",
+            listOf("Push-in halus", "Static", "Pan", "Orbit", "Dynamic", "Top-down"),
+            promptCamera
+        ) {
+            promptCamera = it
+            refreshPromptOutput()
+        }
+        creativeCard.addView(space(10))
+        creativeCard.addView(label("Pencahayaan", 11, textSecondary, true))
+        addChoiceGroup(
+            creativeCard, "promptLighting",
+            listOf("Soft studio", "Neon glow", "Dramatic", "Natural", "Rim light", "Flat clean"),
+            promptLighting
+        ) {
+            promptLighting = it
+            refreshPromptOutput()
+        }
+        creativeCard.addView(space(10))
+        creativeCard.addView(label("Teks di dalam video", 11, textSecondary, true))
+        addChoiceGroup(
+            creativeCard, "promptTypography",
+            listOf("Minimal", "Headline", "Logo + title", "Captions", "No text", "Kinetic type"),
+            promptTypography
+        ) {
+            promptTypography = it
+            refreshPromptOutput()
+        }
+        content.addView(creativeCard)
+        content.addView(space(10))
+
+        val canvasCard = card()
+        canvasCard.addView(sectionTitle("3. Kanvas & output desain", "SINKRON DENGAN EDITOR"))
+        canvasCard.addView(space(5))
+        canvasCard.addView(label(
+            "Setelan di sini langsung menjadi setelan proyek yang sama di halaman Editor.",
+            10, textSecondary, false
+        ))
+        canvasCard.addView(space(10))
+        canvasCard.addView(label("Resolusi", 11, textSecondary, true))
+        addChoiceGroup(
+            canvasCard, "promptResolution",
+            listOf("720p", "1080p", "2K", "4K", "Custom"),
+            selectedResolution
+        ) {
+            selectedResolution = it
+            setChoice("resolution", it)
+            promptCustomSizeRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
+            updateCustomRows()
+            updatePreviewViewport()
+            saveProjectSettings()
+            refreshPromptOutput()
+        }
+        promptCustomSizeRow = horizontal().apply {
+            visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
+        }
+        promptCustomWidthInput = numberField("Lebar px", projectSettings.customWidth.toString())
+        promptCustomHeightInput = numberField("Tinggi px", projectSettings.customHeight.toString())
+        promptCustomSizeRow.addView(promptCustomWidthInput, LinearLayout.LayoutParams(0, dp(42), 1f))
+        promptCustomSizeRow.addView(spaceWidth(8))
+        promptCustomSizeRow.addView(promptCustomHeightInput, LinearLayout.LayoutParams(0, dp(42), 1f))
+        canvasCard.addView(space(7))
+        canvasCard.addView(promptCustomSizeRow)
+        val customSizeWatcher = projectSettingsWatcher {
+            if (::customWidth.isInitialized && customWidth.text.toString() != promptCustomWidthInput.text.toString()) {
+                customWidth.setText(promptCustomWidthInput.text.toString())
+            }
+            if (::customHeight.isInitialized && customHeight.text.toString() != promptCustomHeightInput.text.toString()) {
+                customHeight.setText(promptCustomHeightInput.text.toString())
+            }
+            updatePreviewViewport()
+            saveProjectSettings()
+            refreshPromptOutput()
+        }
+        promptCustomWidthInput.addTextChangedListener(customSizeWatcher)
+        promptCustomHeightInput.addTextChangedListener(customSizeWatcher)
+
+        canvasCard.addView(space(12))
+        canvasCard.addView(label("Rasio video", 11, textSecondary, true))
+        addChoiceGroup(
+            canvasCard, "promptRatio",
+            listOf("16:9", "9:16", "1:1", "4:5", "21:9", "Custom"),
+            selectedRatio
+        ) {
+            selectedRatio = it
+            setChoice("ratio", it)
+            promptCustomRatioRow.visibility =
+                if (it == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
+            updateCustomRows()
+            updatePreviewViewport()
+            saveProjectSettings()
+            refreshPromptOutput()
+        }
+        promptCustomRatioRow = horizontal().apply {
+            visibility = if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
+        }
+        promptRatioNumeratorInput = numberField("Rasio lebar", projectSettings.customRatioNumerator.toString())
+        promptRatioDenominatorInput = numberField("Rasio tinggi", projectSettings.customRatioDenominator.toString())
+        promptCustomRatioRow.addView(promptRatioNumeratorInput, LinearLayout.LayoutParams(0, dp(42), 1f))
+        promptCustomRatioRow.addView(spaceWidth(8))
+        promptCustomRatioRow.addView(promptRatioDenominatorInput, LinearLayout.LayoutParams(0, dp(42), 1f))
+        canvasCard.addView(space(7))
+        canvasCard.addView(promptCustomRatioRow)
+        val customRatioWatcher = projectSettingsWatcher {
+            if (::ratioNumerator.isInitialized && ratioNumerator.text.toString() != promptRatioNumeratorInput.text.toString()) {
+                ratioNumerator.setText(promptRatioNumeratorInput.text.toString())
+            }
+            if (::ratioDenominator.isInitialized && ratioDenominator.text.toString() != promptRatioDenominatorInput.text.toString()) {
+                ratioDenominator.setText(promptRatioDenominatorInput.text.toString())
+            }
+            updatePreviewViewport()
+            saveProjectSettings()
+            refreshPromptOutput()
+        }
+        promptRatioNumeratorInput.addTextChangedListener(customRatioWatcher)
+        promptRatioDenominatorInput.addTextChangedListener(customRatioWatcher)
+
+        canvasCard.addView(space(13))
+        canvasCard.addView(label("Mode background", 11, textSecondary, true))
+        addChoiceGroup(
+            canvasCard, "promptBackgroundMode",
+            listOf("Original", "Solid", "Green Screen"),
+            selectedBackgroundMode
+        ) {
+            selectedBackgroundMode = it
+            setChoice("backgroundMode", it)
+            if (it == "Green Screen" && selectedBackgroundColor == "#071321") {
+                selectedBackgroundColor = "#00FF00"
+            }
+            applyPromptBackgroundColor(selectedBackgroundColor, false)
+            promptBackgroundHexInput.isEnabled = it != "Original"
+            updateBackgroundControls()
+            saveProjectSettings()
+            refreshPreview()
+            refreshPromptOutput()
+        }
+        canvasCard.addView(space(8))
+        val colorRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        promptBackgroundPreview = View(this).apply {
+            background = rounded(parseProjectColor(selectedBackgroundColor), 11)
+        }
+        colorRow.addView(promptBackgroundPreview, LinearLayout.LayoutParams(dp(42), dp(42)))
+        colorRow.addView(spaceWidth(8))
+        promptBackgroundHexInput = EditText(this).apply {
+            hint = "#00FF00"
+            setText(selectedBackgroundColor)
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            textSize = 12f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setPadding(dp(11), 0, dp(11), 0)
+            background = rounded(fieldColor, 11)
+            isEnabled = selectedBackgroundMode != "Original"
+        }
+        colorRow.addView(promptBackgroundHexInput, LinearLayout.LayoutParams(0, dp(42), 1f))
+        colorRow.addView(spaceWidth(7))
+        val applyColor = smallTextButton("Terapkan")
+        applyColor.setOnClickListener {
+            val color = normalizeHexColor(promptBackgroundHexInput.text.toString())
+            if (color == null) {
+                toast("Masukkan HEX seperti #12AEEF")
+            } else {
+                applyPromptBackgroundColor(color, true)
+            }
+        }
+        colorRow.addView(applyColor)
+        canvasCard.addView(colorRow)
+
+        val colorActions = horizontal()
+        val pickerButton = smallTextButton("Pilih warna bebas")
+        pickerButton.setOnClickListener { showPromptColorPicker() }
+        colorActions.addView(pickerButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+        colorActions.addView(spaceWidth(7))
+        val greenButton = smallTextButton("Green")
+        greenButton.setOnClickListener {
+            selectedBackgroundMode = "Green Screen"
+            setChoice("promptBackgroundMode", selectedBackgroundMode)
+            setChoice("backgroundMode", selectedBackgroundMode)
+            applyPromptBackgroundColor("#00FF00", true)
+            promptBackgroundHexInput.isEnabled = true
+        }
+        colorActions.addView(greenButton, LinearLayout.LayoutParams(0, dp(40), 0.55f))
+        canvasCard.addView(space(7))
+        canvasCard.addView(colorActions)
+        val palette = horizontal()
+        listOf("#071321", "#FFFFFF", "#000000", "#00FF00", "#00AEEF", "#FFB000", "#FF4D6D").forEach { hex ->
+            val swatch = View(this).apply {
+                background = GradientDrawable().apply {
+                    setColor(parseProjectColor(hex))
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(1), Color.rgb(71, 91, 112))
+                }
+                isClickable = true
+                contentDescription = "Pilih warna $hex"
+                setOnClickListener { applyPromptBackgroundColor(hex, true) }
+            }
+            palette.addView(swatch, LinearLayout.LayoutParams(0, dp(28), 1f).apply {
+                if (palette.childCount > 0) marginStart = dp(5)
+            })
+        }
+        canvasCard.addView(space(7))
+        canvasCard.addView(palette)
+        canvasCard.addView(space(4))
+        canvasCard.addView(label(
+            "Original mengikuti HTML · Solid memakai warna pilihan · Green Screen memakai hijau chroma key rata.",
+            10, textSecondary, false
+        ))
+        promptBackgroundHexInput.addTextChangedListener(projectSettingsWatcher {
+            normalizeHexColor(promptBackgroundHexInput.text.toString())?.let { hex ->
+                promptBackgroundPreview.background = rounded(parseProjectColor(hex), 11)
+            }
+        })
+
+        canvasCard.addView(space(14))
+        val durationHeader = horizontal()
+        durationHeader.addView(label("Durasi", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        promptDurationLabel = label(projectSettings.durationSeconds.toString() + " detik", 12, cyan, true)
+        durationHeader.addView(promptDurationLabel)
+        canvasCard.addView(durationHeader)
+        promptDurationSeek = android.widget.SeekBar(this).apply {
+            max = 29
+            progress = projectSettings.durationSeconds - 1
+            progressTintList = ColorStateList.valueOf(cyan)
+            thumbTintList = ColorStateList.valueOf(cyan)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val seconds = progress + 1
+                    if (promptDurationInput.text.toString() != seconds.toString()) promptDurationInput.setText(seconds.toString())
+                    promptDurationLabel.text = "$seconds detik"
+                    if (::durationInput.isInitialized && durationInput.text.toString() != seconds.toString()) {
+                        durationInput.setText(seconds.toString())
+                    }
+                    if (::durationSeek.isInitialized) durationSeek.progress = seconds - 1
+                    updateTimelineDuration()
+                    saveProjectSettings()
+                    refreshPromptOutput()
+                }
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            })
+        }
+        canvasCard.addView(promptDurationSeek)
+        promptDurationInput = numberField("1–30 detik", projectSettings.durationSeconds.toString())
+        canvasCard.addView(promptDurationInput, LinearLayout.LayoutParams(-1, dp(42)))
+        promptDurationInput.addTextChangedListener(projectSettingsWatcher {
+            val seconds = promptDurationInput.text.toString().toIntOrNull()
+            if (seconds != null && seconds in 1..30) {
+                promptDurationSeek.progress = seconds - 1
+                promptDurationLabel.text = "$seconds detik"
+                if (::durationInput.isInitialized && durationInput.text.toString() != seconds.toString()) {
+                    durationInput.setText(seconds.toString())
+                }
+                if (::durationSeek.isInitialized) durationSeek.progress = seconds - 1
+                updateTimelineDuration()
+                saveProjectSettings()
+                refreshPromptOutput()
+            }
+        })
+
+        canvasCard.addView(space(13))
+        canvasCard.addView(label("Kecepatan animasi", 11, textSecondary, true))
+        addChoiceGroup(
+            canvasCard, "promptSpeed",
+            listOf("0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×", "Custom"),
+            selectedVideoSpeed
+        ) {
+            selectedVideoSpeed = it
+            setChoice("videoSpeed", it)
+            promptCustomSpeedRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
+            if (it != "Custom") {
+                val value = it.replace("×", "")
+                if (speedInput.text.toString() != value) speedInput.setText(value)
+                promptSpeedInput.setText(value)
+            }
+            updateCustomRows()
+            saveProjectSettings()
+            refreshPromptOutput()
+        }
+        promptCustomSpeedRow = horizontal().apply {
+            visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
+        }
+        promptSpeedInput = decimalField("Custom speed 0.25–4.0", projectSettings.playbackSpeed.toString())
+        promptCustomSpeedRow.addView(promptSpeedInput, LinearLayout.LayoutParams(-1, dp(42)))
+        canvasCard.addView(space(7))
+        canvasCard.addView(promptCustomSpeedRow)
+        promptSpeedInput.addTextChangedListener(projectSettingsWatcher {
+            val value = promptSpeedInput.text.toString().toDoubleOrNull()
+            if (value != null && value in 0.25..4.0) {
+                if (::speedInput.isInitialized && speedInput.text.toString() != value.toString()) {
+                    speedInput.setText(value.toString())
+                }
+                saveProjectSettings()
+                refreshPromptOutput()
+            }
+        })
+        content.addView(canvasCard)
+        content.addView(space(10))
+
         val ideaCard = card()
-        ideaCard.addView(sectionTitle("2. Ide atau arahan kamu", "OPSIONAL"))
+        ideaCard.addView(sectionTitle("4. Isi ide utama", "OPSIONAL"))
         ideaCard.addView(space(7))
         promptIdeaInput = EditText(this).apply {
-            hint = "Contoh: buat intro brand kopi, warna hitam-emas, gerakan elegan, durasi 8 detik..."
+            hint = "Contoh: intro brand kopi, logo muncul dari partikel, warna hitam-emas..."
             setTextColor(textPrimary)
             setHintTextColor(textSecondary)
             textSize = 12f
@@ -773,18 +1125,18 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             background = rounded(fieldColor, 13)
             setHorizontallyScrolling(false)
         }
-        ideaCard.addView(promptIdeaInput, LinearLayout.LayoutParams(-1, dp(112)))
+        ideaCard.addView(promptIdeaInput, LinearLayout.LayoutParams(-1, dp(104)))
+        promptIdeaInput.addTextChangedListener(projectSettingsWatcher { refreshPromptOutput() })
         content.addView(ideaCard)
         content.addView(space(10))
 
         val outputCard = card()
-        outputCard.addView(sectionTitle("3. Prompt siap disalin", "EDITABLE"))
+        outputCard.addView(sectionTitle("5. Prompt otomatis", "SIAP DISALIN"))
         outputCard.addView(space(5))
         outputCard.addView(label(
-            "Ini isi prompt lengkapnya. Kamu bisa edit langsung sebelum menyalin.",
+            "Prompt selalu mengikuti tombol yang kamu pilih. Kolom ini hanya untuk melihat atau penyesuaian opsional.",
             11, textSecondary, false
         ))
-
         promptOutputInput = EditText(this).apply {
             setTextColor(textPrimary)
             setHintTextColor(textSecondary)
@@ -805,10 +1157,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(space(10))
 
         val actions = horizontal()
-        val generate = button("Generate prompt", false).apply {
-            setOnClickListener { refreshPromptOutput(); toast("Prompt diperbarui mengikuti setelan ekspor") }
+        val generate = button("Perbarui prompt", false).apply {
+            setOnClickListener { refreshPromptOutput(); toast("Prompt diperbarui dari semua pilihan") }
         }
-        val copy = button("Salin prompt lengkap", true).apply {
+        val copy = button("Salin prompt", true).apply {
             textSize = 13f
             setOnClickListener { copyPromptToClipboard() }
         }
@@ -818,13 +1170,125 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(actions)
         content.addView(space(8))
         content.addView(label(
-            "Catatan: fitur ini membuat prompt di perangkat dan menyalinnya ke clipboard. Tidak mengirim permintaan ke layanan AI.",
+            "Prompt dibuat di perangkat dan disalin ke clipboard. Tidak ada permintaan yang dikirim otomatis ke layanan AI.",
             10, textSecondary, false
         ))
         content.addView(space(16))
 
+        syncPromptControlsFromProjectSettings()
         refreshPromptOutput()
         return page.first
+    }
+
+    private fun applyPromptBackgroundColor(value: String, refresh: Boolean) {
+        val color = normalizeHexColor(value) ?: return
+        selectedBackgroundColor = color
+        if (::promptBackgroundHexInput.isInitialized && promptBackgroundHexInput.text.toString() != color) {
+            promptBackgroundHexInput.setText(color)
+        }
+        if (::backgroundHexInput.isInitialized && backgroundHexInput.text.toString() != color) {
+            backgroundHexInput.setText(color)
+        }
+        if (::promptBackgroundPreview.isInitialized) {
+            promptBackgroundPreview.background = rounded(parseProjectColor(color), 11)
+        }
+        if (::backgroundColorPreview.isInitialized) {
+            backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
+        }
+        saveProjectSettings()
+        if (refresh) {
+            refreshPreview()
+            refreshPromptOutput()
+        }
+    }
+
+    private fun syncPromptControlsFromProjectSettings() {
+        if (!::promptCustomWidthInput.isInitialized) return
+        setChoice("promptResolution", selectedResolution)
+        setChoice("promptRatio", selectedRatio)
+        setChoice("promptBackgroundMode", selectedBackgroundMode)
+        setChoice("promptSpeed", selectedVideoSpeed)
+        promptCustomWidthInput.setText(projectSettings.customWidth.toString())
+        promptCustomHeightInput.setText(projectSettings.customHeight.toString())
+        promptRatioNumeratorInput.setText(projectSettings.customRatioNumerator.toString())
+        promptRatioDenominatorInput.setText(projectSettings.customRatioDenominator.toString())
+        promptBackgroundHexInput.setText(selectedBackgroundColor)
+        promptBackgroundPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 11)
+        promptBackgroundHexInput.isEnabled = selectedBackgroundMode != "Original"
+        promptCustomSizeRow.visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
+        promptCustomRatioRow.visibility =
+            if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
+        promptDurationInput.setText(projectSettings.durationSeconds.toString())
+        promptDurationSeek.progress = projectSettings.durationSeconds - 1
+        promptDurationLabel.text = projectSettings.durationSeconds.toString() + " detik"
+        promptSpeedInput.setText(projectSettings.playbackSpeed.toString())
+        promptCustomSpeedRow.visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
+    }
+
+    private fun showPromptColorPicker() {
+        val initial = parseProjectColor(selectedBackgroundColor)
+        var chosen = initial
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(6))
+        }
+        val previewColor = View(this).apply {
+            background = rounded(chosen, 13)
+        }
+        panel.addView(previewColor, LinearLayout.LayoutParams(-1, dp(58)))
+        panel.addView(space(10))
+        val redSeek = android.widget.SeekBar(this).apply {
+            max = 255
+            progress = Color.red(initial)
+        }
+        val greenSeek = android.widget.SeekBar(this).apply {
+            max = 255
+            progress = Color.green(initial)
+        }
+        val blueSeek = android.widget.SeekBar(this).apply {
+            max = 255
+            progress = Color.blue(initial)
+        }
+        fun addChannel(name: String, seek: android.widget.SeekBar) {
+            panel.addView(label(name, 11, textSecondary, true))
+            panel.addView(seek)
+            panel.addView(space(5))
+        }
+        addChannel("Merah", redSeek)
+        addChannel("Hijau", greenSeek)
+        addChannel("Biru", blueSeek)
+        val hexLabel = label(selectedBackgroundColor, 13, cyan, true)
+        panel.addView(hexLabel)
+        val updateColor = {
+            chosen = Color.rgb(redSeek.progress, greenSeek.progress, blueSeek.progress)
+            previewColor.background = rounded(chosen, 13)
+            hexLabel.text = String.format(
+                java.util.Locale.US, "#%02X%02X%02X",
+                Color.red(chosen), Color.green(chosen), Color.blue(chosen)
+            )
+        }
+        val listener = object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                updateColor()
+            }
+            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+        }
+        redSeek.setOnSeekBarChangeListener(listener)
+        greenSeek.setOnSeekBarChangeListener(listener)
+        blueSeek.setOnSeekBarChangeListener(listener)
+        AlertDialog.Builder(this)
+            .setTitle("Pilih warna background")
+            .setView(panel)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Gunakan warna") { _, _ ->
+                val hex = String.format(
+                    java.util.Locale.US, "#%02X%02X%02X",
+                    Color.red(chosen), Color.green(chosen), Color.blue(chosen)
+                )
+                applyPromptBackgroundColor(hex, true)
+            }
+            .show()
     }
 
     private fun promptTemplateFullName(shortName: String): String = when (shortName) {
@@ -1218,6 +1682,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         if (key != "editor" && previewIsPlaying) pausePreview()
         if (key == "projects") refreshProjects()
         if (key == "editor") refreshPreview()
+        if (key == "prompt") {
+            syncPromptControlsFromProjectSettings()
+            refreshPromptOutput()
+        }
     }
 
     private fun addRecentHistory(name: String, uri: Uri?, location: String, width: Int, height: Int, fps: Int, format: String) {
@@ -1617,7 +2085,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     }
 
     private fun speedChoiceFor(value: Double): String {
-        val candidates = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+        val candidates = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
         val match = candidates.firstOrNull { kotlin.math.abs(it - value) < 0.0001 }
         return if (match == null) "Custom" else match.toString().removeSuffix(".0") + "×"
     }
@@ -1725,7 +2193,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         if (groupButtons.containsKey("ratio")) setChoice("ratio", selectedRatio)
         if (groupButtons.containsKey("backgroundMode")) setChoice("backgroundMode", selectedBackgroundMode)
         if (groupButtons.containsKey("videoSpeed")) {
-            val known = listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×")
+            val known = listOf("0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×")
             if (selectedVideoSpeed !in known) selectedVideoSpeed = "Custom"
             setChoice("videoSpeed", selectedVideoSpeed)
         }
@@ -2127,11 +2595,23 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 "Create a polished modern motion-graphics scene with layered shapes, smooth transitions, depth, clear visual hierarchy, refined timing, and a strong opening and closing composition."
         }
 
+        val creativeDirection = """
+- Visual style: $promptVisualStyle
+- Mood and art direction: $promptMood
+- Main movement language: $promptMotion
+- Camera movement: $promptCamera
+- Lighting: $promptLighting
+- Typography treatment: $promptTypography
+""".trimIndent()
+
         return """
 You are a senior motion designer and responsive HTML animation engineer.
 
 TASK
 $brief
+
+CREATIVE DIRECTION — FOLLOW THE SELECTED CONTROLS
+$creativeDirection
 
 USER'S ADDITIONAL IDEA
 ${if (customIdea.isBlank()) "No additional custom idea supplied." else customIdea}
