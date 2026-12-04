@@ -18,6 +18,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.Locale
 
 data class RenderResult(
     val file: File,
@@ -34,6 +35,8 @@ data class RenderResult(
 
 private class HardwareEncoderSetupException(cause: Throwable) :
     IllegalStateException("Hardware encoder gagal saat inisialisasi", cause)
+
+private data class EglFrameMetrics(val uploadMs: Double, val drawMs: Double, val swapMs: Double)
 
 private class HardwareRenderFailureException(cause: Throwable) :
     IllegalStateException(
@@ -187,17 +190,54 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             val requestedFrames = seconds * fps
             val totalFrames = frameLimit?.coerceIn(1, requestedFrames) ?: requestedFrames
             val info = MediaCodec.BufferInfo()
+            var captureTotalMs = 0.0
+            var captureMaxMs = 0.0
+            var jsApplyTotalMs = 0.0
+            var visualCommitTotalMs = 0.0
+            var bitmapDrawTotalMs = 0.0
+            var gpuUploadTotalMs = 0.0
+            var gpuDrawTotalMs = 0.0
+            var eglSwapTotalMs = 0.0
+            var drainTotalMs = 0.0
             for (index in 0 until totalFrames) {
-                val ptsUs = index * 1_000_000L / fps
-                frameCapture.captureFrame(index.toDouble() / fps * playbackSpeed, frame)
-                if (index == 0) onLog("First HTML frame captured and sent through EGL")
-                egl.drawFrame(frame, ptsUs * 1000L)
+                // Use frame-index rational time directly; do not quantize via microseconds first.
+                val ptsNs = index.toLong() * 1_000_000_000L / fps
+                val capture = frameCapture.captureFrame(index.toDouble() / fps * playbackSpeed, frame)
+                captureTotalMs += capture.totalMs
+                captureMaxMs = maxOf(captureMaxMs, capture.totalMs)
+                jsApplyTotalMs += capture.jsApplyMs
+                visualCommitTotalMs += capture.visualCommitMs
+                bitmapDrawTotalMs += capture.bitmapDrawMs
+                if (index == 0) onLog("First HTML frame captured · " + String.format(Locale.US, "%.2f", capture.totalMs) + " ms")
+
+                val eglMetrics = egl.drawFrame(frame, ptsNs)
+                gpuUploadTotalMs += eglMetrics.uploadMs
+                gpuDrawTotalMs += eglMetrics.drawMs
+                eglSwapTotalMs += eglMetrics.swapMs
+
+                val drainStartedNs = System.nanoTime()
                 val state = drain(codec, muxer, info, false, trackIndex, muxerStarted)
+                drainTotalMs += (System.nanoTime() - drainStartedNs) / 1_000_000.0
                 trackIndex = state.track
                 muxerStarted = state.started
-                if (index % maxOf(1, fps / 2) == 0 || index == totalFrames - 1) {
-                    val framePercent = ((index + 1) * 94f / totalFrames).toInt().coerceIn(1, 94)
-                    onProgress(framePercent, "Hardware frame " + (index + 1) + "/" + totalFrames + " · " + encoder.info.name)
+
+                val completedFrames = index + 1
+                if (index % maxOf(1, fps) == 0 || index == totalFrames - 1) {
+                    val count = completedFrames.toDouble()
+                    onLog(
+                        "Frame timing [" + completedFrames + "/" + totalFrames + "] avg " +
+                            "capture=" + String.format(Locale.US, "%.2f", captureTotalMs / count) + " ms " +
+                            "(JS=" + String.format(Locale.US, "%.2f", jsApplyTotalMs / count) + ", " +
+                            "visual=" + String.format(Locale.US, "%.2f", visualCommitTotalMs / count) + ", " +
+                            "bitmap=" + String.format(Locale.US, "%.2f", bitmapDrawTotalMs / count) + ") · " +
+                            "GL upload=" + String.format(Locale.US, "%.2f", gpuUploadTotalMs / count) + " ms · " +
+                            "GL draw=" + String.format(Locale.US, "%.2f", gpuDrawTotalMs / count) + " ms · " +
+                            "EGL swap=" + String.format(Locale.US, "%.2f", eglSwapTotalMs / count) + " ms · " +
+                            "codec drain=" + String.format(Locale.US, "%.2f", drainTotalMs / count) + " ms · " +
+                            "capture max=" + String.format(Locale.US, "%.2f", captureMaxMs) + " ms"
+                    )
+                    val framePercent = (completedFrames * 94f / totalFrames).toInt().coerceIn(1, 94)
+                    onProgress(framePercent, "Frame " + completedFrames + "/" + totalFrames + " · WebView capture + GPU submit · " + encoder.info.name)
                 }
             }
 
@@ -419,13 +459,18 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         GLES20.glViewport(0, 0, width, height)
     }
 
-    fun drawFrame(bitmap: Bitmap, ptsNs: Long) {
+    fun drawFrame(bitmap: Bitmap, ptsNs: Long): EglFrameMetrics {
         check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "EGL context hilang" }
         GLES20.glViewport(0, 0, width, height)
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+
+        val uploadStartedNs = System.nanoTime()
         GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+        val uploadMs = (System.nanoTime() - uploadStartedNs) / 1_000_000.0
+
+        val drawStartedNs = System.nanoTime()
         GLES20.glUniform1i(textureHandle, 0)
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(posHandle)
@@ -436,8 +481,13 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
         GLES20.glDisableVertexAttribArray(posHandle)
         GLES20.glDisableVertexAttribArray(uvHandle)
+        val drawMs = (System.nanoTime() - drawStartedNs) / 1_000_000.0
+
+        val swapStartedNs = System.nanoTime()
         check(EGLExt.eglPresentationTimeANDROID(display, eglSurface, ptsNs)) { "Gagal set timestamp frame" }
         check(EGL14.eglSwapBuffers(display, eglSurface)) { "GPU gagal mengirim frame ke encoder" }
+        val swapMs = (System.nanoTime() - swapStartedNs) / 1_000_000.0
+        return EglFrameMetrics(uploadMs, drawMs, swapMs)
     }
 
     fun release() {
