@@ -364,7 +364,7 @@ class SoftwareFallbackRenderer(
     private fun writeFrameJpeg(bitmap: Bitmap, frameFile: File, frameNumber: Int): Double {
         val jpegStartedNs = System.nanoTime()
         BufferedOutputStream(FileOutputStream(frameFile), 1024 * 1024).use { stream ->
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)) {
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 98, stream)) {
                 throw IllegalStateException("Gagal menyimpan frame $frameNumber")
             }
         }
@@ -382,7 +382,8 @@ class SoftwareFallbackRenderer(
         preset: String,
         cpuThreads: Int
     ): Array<String> {
-        val mbps = (bitrate / 1_000_000).coerceAtLeast(1)
+        val kbps = (bitrate / 1000).coerceAtLeast(100)
+        val gop = (fps * 2).coerceAtLeast(2)
         val args = mutableListOf(
             "-hide_banner",
             "-y",
@@ -402,7 +403,8 @@ class SoftwareFallbackRenderer(
                     listOf(
                         "-c:v", "libx265",
                         "-preset", preset,
-                        "-b:v", mbps.toString() + "M",
+                        "-g", gop.toString(),
+                        "-b:v", kbps.toString() + "k",
                         "-x265-params", "log-level=warning"
                     )
                 )
@@ -422,7 +424,8 @@ class SoftwareFallbackRenderer(
                         "-deadline", "realtime",
                         "-cpu-used", cpuUsed,
                         "-row-mt", "1",
-                        "-b:v", mbps.toString() + "M"
+                        "-g", gop.toString(),
+                        "-b:v", kbps.toString() + "k"
                     )
                 )
             }
@@ -431,9 +434,10 @@ class SoftwareFallbackRenderer(
                     listOf(
                         "-c:v", "libx264",
                         "-preset", preset,
-                        "-b:v", mbps.toString() + "M",
-                        "-maxrate", ((mbps * 12) / 10).coerceAtLeast(mbps).toString() + "M",
-                        "-bufsize", (mbps * 2).toString() + "M"
+                        "-g", gop.toString(),
+                        "-b:v", kbps.toString() + "k",
+                        "-maxrate", ((kbps * 12) / 10).coerceAtLeast(kbps).toString() + "k",
+                        "-bufsize", (kbps * 2).toString() + "k"
                     )
                 )
             }

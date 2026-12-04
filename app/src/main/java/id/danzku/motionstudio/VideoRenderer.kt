@@ -245,7 +245,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             var drainTotalMs = 0.0
             for (index in 0 until totalFrames) {
                 // Use frame-index rational time directly; do not quantize via microseconds first.
-                val ptsNs = index.toLong() * 1_000_000_000L / fps
+                val ptsNs = Math.round(index * 1_000_000_000.0 / fps)
                 val capture = activeFrameCapture.captureFrame(
                     index.toDouble() / fps * playbackSpeed,
                     frameIndex = index
@@ -434,7 +434,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                     candidate.bitrateMode?.let { setInteger(MediaFormat.KEY_BITRATE_MODE, it) }
                 }
                 onLog(

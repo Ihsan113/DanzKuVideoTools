@@ -44,14 +44,50 @@ internal object HtmlFrameSyncScript {
                   ? document.getAnimations({subtree:true}) : [];
                 var hasRenderAt = typeof window.renderAt === 'function';
                 var hasFrameListeners = (window.__DANZKU_FRAME_LISTENER_COUNT__ || 0) > 0;
-                if ((hasRenderAt || hasFrameListeners) && !window.__DANZKU_RAF_PAUSED__ &&
-                    typeof window.requestAnimationFrame === 'function') {
-                  window.__DANZKU_RAF_PAUSED__ = true;
-                  var nativeRaf = window.requestAnimationFrame;
-                  window.requestAnimationFrame = function(cb) {
-                    if (window.__DANZKU_EXPORT_CAPTURE__) return 0;
-                    return nativeRaf.call(window, cb);
+                if (!window.__DANZKU_CLOCK_PATCHED__) {
+                  window.__DANZKU_CLOCK_PATCHED__ = true;
+                  var nativePerfNow = (window.performance && window.performance.now)
+                    ? window.performance.now.bind(window.performance) : function() { return 0; };
+                  var nativeDateNow = Date.now.bind(Date);
+                  var nativeRaf = typeof window.requestAnimationFrame === 'function'
+                    ? window.requestAnimationFrame.bind(window) : null;
+                  var nativeCancelRaf = typeof window.cancelAnimationFrame === 'function'
+                    ? window.cancelAnimationFrame.bind(window) : function() {};
+                  var baseEpoch = nativeDateNow();
+                  var nextRafId = 1;
+                  window.__DANZKU_RAF_QUEUE__ = [];
+                  if (window.performance) {
+                    try {
+                      Object.defineProperty(window.performance, 'now', {
+                        configurable: true,
+                        value: function() {
+                          return window.__DANZKU_EXPORT_CAPTURE__
+                            ? ((window.__DANZKU_RENDER_TIME__ || 0) * 1000.0)
+                            : nativePerfNow();
+                        }
+                      });
+                    } catch (e) {}
+                  }
+                  Date.now = function() {
+                    return window.__DANZKU_EXPORT_CAPTURE__
+                      ? (baseEpoch + Math.round((window.__DANZKU_RENDER_TIME__ || 0) * 1000.0))
+                      : nativeDateNow();
                   };
+                  if (nativeRaf) {
+                    window.requestAnimationFrame = function(cb) {
+                      if (!window.__DANZKU_EXPORT_CAPTURE__) return nativeRaf(cb);
+                      var id = nextRafId++;
+                      window.__DANZKU_RAF_QUEUE__.push({ id: id, cb: cb, cancelled: false });
+                      return id;
+                    };
+                    window.cancelAnimationFrame = function(id) {
+                      if (!window.__DANZKU_EXPORT_CAPTURE__) return nativeCancelRaf(id);
+                      var q = window.__DANZKU_RAF_QUEUE__ || [];
+                      for (var i = 0; i < q.length; i++) {
+                        if (q[i].id === id) { q[i].cancelled = true; break; }
+                      }
+                    };
+                  }
                 }
                 cssAnimations.forEach(function(animation) {
                   animation.pause();
@@ -80,6 +116,20 @@ internal object HtmlFrameSyncScript {
                     originalRenderAt.call(window, t);
                   }
                   if (renderAtError) throw renderAtError;
+                  var rafQueue = window.__DANZKU_RAF_QUEUE__;
+                  if (rafQueue && rafQueue.length > 0) {
+                    window.__DANZKU_RAF_QUEUE__ = [];
+                    var tsMs = t * 1000.0;
+                    for (var qi = 0; qi < rafQueue.length; qi++) {
+                      var entry = rafQueue[qi];
+                      if (!entry.cancelled) {
+                        try { entry.cb(tsMs); } catch (rafErr) {}
+                      }
+                    }
+                  }
+                  if (document.documentElement) {
+                    void document.documentElement.offsetHeight;
+                  }
                 } finally {
                   if (originalRenderAt) window.renderAt = originalRenderAt;
                 }

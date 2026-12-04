@@ -266,10 +266,12 @@ internal class WebViewSurfaceCapture(
                 pixelCount >= 2_073_600L -> 1_500L
                 else -> 800L
             }
+            val periodicProbe = hasAnimationDriver && (frameIndex % 15 == 0)
+            val fallbackWaitMs = if (pixelCount >= 8_294_400L) 600L else 300L
             val effectiveWaitMs = (frameWaitTimeoutMs ?: when {
-                frameIndex == 0 -> activeTimeoutMs
+                frameIndex == 0 || periodicProbe -> activeTimeoutMs
                 hasAnimationDriver && consecutiveTimeouts < 3 -> activeTimeoutMs
-                else -> 200L
+                else -> fallbackWaitMs
             }).coerceAtMost(TimeUnit.SECONDS.toMillis(timeoutSeconds))
 
             val frameArrived = awaitFrameAfter(

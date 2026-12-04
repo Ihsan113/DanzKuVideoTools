@@ -262,10 +262,12 @@ internal class WebViewImageReaderCapture(
             }
             // Give frame 0 and active animated scenes generous time to finish 4K/2K GPU
             // rasterization; only fall back to the short static wait after consecutive unchanged frames.
+            val periodicProbe = hasAnimationDriver && (frameIndex % 15 == 0)
+            val fallbackWaitMs = if (pixelCount >= 8_294_400L) 650L else 350L
             val imageWaitTimeoutMs = when {
-                frameIndex == 0 -> activeTimeoutMs
+                frameIndex == 0 || periodicProbe -> activeTimeoutMs
                 hasAnimationDriver && consecutiveTimeouts < 3 -> activeTimeoutMs
-                else -> 250L
+                else -> fallbackWaitMs
             }.coerceAtMost(TimeUnit.SECONDS.toMillis(timeoutSeconds))
             val image = awaitImageAfter(frame.serialBeforeRequest, imageWaitTimeoutMs)
             if (image != null) {
