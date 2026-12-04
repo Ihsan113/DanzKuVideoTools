@@ -3,371 +3,419 @@ package id.danzku.motionstudio
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.opengl.EGL14
+import android.opengl.EGLExt
+import android.opengl.GLES20
+import android.opengl.GLUtils
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-class VideoRenderer(
-    private val context: Context,
-    private val webView: WebView
-) {
+data class RenderResult(
+    val file: File,
+    val encoderName: String,
+    val hardwareAccelerated: Boolean,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val bitrate: Int
+)
+
+class VideoRenderer(private val context: Context, private val webView: WebView) {
     private val main = Handler(Looper.getMainLooper())
 
     fun render(
-        html: String,
-        width: Int,
-        height: Int,
-        seconds: Int,
-        fps: Int,
-        onProgress: (Int, String) -> Unit
-    ): File {
-        require(width % 2 == 0 && height % 2 == 0) { "Resolusi harus genap untuk YUV 4:2:0" }
+        html: String, width: Int, height: Int, seconds: Int, fps: Int,
+        mime: String, bitrate: Int, onProgress: (Int, String) -> Unit
+    ): RenderResult {
+        require(width >= 320 && height >= 320 && width % 2 == 0 && height % 2 == 0) { "Dimensi harus minimal 320 px dan genap" }
         require(seconds in 1..30) { "Durasi lokal harus 1–30 detik" }
-        require(fps in 24..60) { "Frame rate tidak didukung" }
+        require(fps in 1..60) { "FPS harus antara 1 dan 60" }
+        require(bitrate in 500_000..100_000_000) { "Bitrate harus antara 0,5–100 Mbps" }
+        require(mime == MediaFormat.MIMETYPE_VIDEO_AVC || mime == MediaFormat.MIMETYPE_VIDEO_HEVC) { "Codec belum didukung" }
 
         waitForHtml(html)
-        val codecChoice = chooseEncoder(width, height, fps)
-        val codecInfo = codecChoice.first
-        val colorFormat = codecChoice.second
-        val codec = MediaCodec.createByCodecName(codecInfo.name)
+        val oldSize = resizeWebView(width, height)
+        val frame = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (oom: OutOfMemoryError) {
+            restoreWebView(oldSize.first, oldSize.second)
+            throw IllegalStateException("RAM tidak cukup untuk frame " + width + "×" + height + ". Tutup aplikasi lain atau turunkan resolusi.", oom)
+        }
 
-        val output = File(context.cacheDir, "danzku-render-" + System.currentTimeMillis() + ".mp4")
-        if (output.exists()) output.delete()
-
+        var codec: MediaCodec? = null
+        var inputSurface: Surface? = null
+        var egl: EglSurfaceRenderer? = null
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         var trackIndex = -1
-        var originalWidth = 0
-        var originalHeight = 0
         var codecStarted = false
+        val output = File(context.cacheDir, "danzku-" + System.currentTimeMillis() + ".mp4")
 
         try {
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat)
-                setInteger(MediaFormat.KEY_BIT_RATE, bitrateFor(width, height))
-                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            }
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            codec.start()
+            val encoder = createSurfaceEncoder(width, height, fps, bitrate, mime)
+            codec = encoder.codec
+            inputSurface = encoder.surface
             codecStarted = true
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            egl = EglSurfaceRenderer(inputSurface, width, height)
 
-            val sizeLatch = CountDownLatch(1)
-            val sizeRef = AtomicReference<Pair<Int, Int>?>()
-            main.post {
-                originalWidth = webView.width
-                originalHeight = webView.height
-                sizeRef.set(originalWidth to originalHeight)
-                webView.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-                )
-                webView.layout(0, 0, width, height)
-                sizeLatch.countDown()
-            }
-            if (!sizeLatch.await(10, TimeUnit.SECONDS)) throw IllegalStateException("WebView tidak siap untuk capture")
-
-            val frames = seconds * fps
+            val totalFrames = seconds * fps
             val info = MediaCodec.BufferInfo()
-            for (frame in 0 until frames) {
-                seekAnimations(frame.toDouble() / fps)
-                val bitmap = captureFrame(width, height)
-                try {
-                    val yuv = bitmapToYuv420(bitmap, width, height, colorFormat)
-                    queueFrame(codec, yuv, frame * 1_000_000L / fps)
-                } finally {
-                    bitmap.recycle()
+            for (index in 0 until totalFrames) {
+                val ptsUs = index * 1_000_000L / fps
+                seekAnimation(index.toDouble() / fps)
+                captureFrame(frame)
+                egl.drawFrame(frame, ptsUs * 1000L)
+                val state = drain(codec, muxer, info, false, trackIndex, muxerStarted)
+                trackIndex = state.track
+                muxerStarted = state.started
+                if (index % maxOf(1, fps / 2) == 0 || index == totalFrames - 1) {
+                    onProgress(((index + 1) * 100f / totalFrames).toInt(), encoder.info.name)
                 }
-                drain(codec, muxer, info, false) { index, started ->
-                    if (index >= 0) trackIndex = index
-                    if (started) muxerStarted = true
-                }
-                val percent = ((frame + 1) * 100f / frames).toInt()
-                onProgress(percent, codecInfo.name)
             }
 
-            var inputIndex = codec.dequeueInputBuffer(TIMEOUT_US)
-            var tries = 0
-            while (inputIndex < 0 && tries++ < 100) {
-                drain(codec, muxer, info, false) { index, started ->
-                    if (index >= 0) trackIndex = index
-                    if (started) muxerStarted = true
-                }
-                inputIndex = codec.dequeueInputBuffer(TIMEOUT_US)
-            }
-            if (inputIndex < 0) throw IllegalStateException("Encoder tidak menerima end-of-stream")
-            codec.queueInputBuffer(inputIndex, 0, 0, frames * 1_000_000L / fps, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-
+            codec.signalEndOfInputStream()
             var eos = false
             var idle = 0
-            while (!eos && idle < 400) {
-                val result = drain(codec, muxer, info, true) { index, started ->
-                    if (index >= 0) trackIndex = index
-                    if (started) muxerStarted = true
-                }
-                eos = result
+            while (!eos && idle < 600) {
+                val state = drain(codec, muxer, info, true, trackIndex, muxerStarted)
+                trackIndex = state.track
+                muxerStarted = state.started
+                eos = state.eos
                 if (!eos) idle++
             }
-            if (!eos) throw IllegalStateException("Encoder tidak menyelesaikan MP4")
-            if (!muxerStarted || trackIndex < 0) throw IllegalStateException("Encoder tidak menghasilkan track video")
-            return output
+            if (!eos) throw IllegalStateException("Encoder tidak mengirim tanda akhir video")
+            if (!muxerStarted || trackIndex < 0) throw IllegalStateException("Encoder tidak menghasilkan track MP4")
+            return RenderResult(output, encoder.info.name, encoder.hardware, width, height, fps, bitrate)
         } catch (t: Throwable) {
             output.delete()
             throw t
         } finally {
-            try {
-                if (originalWidth > 0 && originalHeight > 0) {
-                    val restore = CountDownLatch(1)
-                    main.post {
-                        webView.measure(
-                            View.MeasureSpec.makeMeasureSpec(originalWidth, View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(originalHeight, View.MeasureSpec.EXACTLY)
-                        )
-                        webView.layout(0, 0, originalWidth, originalHeight)
-                        restore.countDown()
-                    }
-                    restore.await(3, TimeUnit.SECONDS)
-                }
-            } catch (_: Throwable) { }
-            try { if (codecStarted) codec.stop() } catch (_: Throwable) { }
-            try { codec.release() } catch (_: Throwable) { }
+            try { egl?.release() } catch (_: Throwable) { }
+            try { if (codecStarted) codec?.stop() } catch (_: Throwable) { }
+            try { codec?.release() } catch (_: Throwable) { }
+            try { inputSurface?.release() } catch (_: Throwable) { }
             try { if (muxerStarted) muxer?.stop() } catch (_: Throwable) { }
             try { muxer?.release() } catch (_: Throwable) { }
+            frame.recycle()
+            restoreWebView(oldSize.first, oldSize.second)
         }
     }
+
+    private data class EncoderChoice(val codec: MediaCodec, val surface: Surface, val info: MediaCodecInfo, val hardware: Boolean)
+
+    private fun createSurfaceEncoder(
+        width: Int, height: Int, fps: Int, bitrate: Int, mime: String
+    ): EncoderChoice {
+        data class Candidate(val info: MediaCodecInfo, val hw: Boolean, val advertised: Boolean)
+        val candidates = mutableListOf<Candidate>()
+        for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
+            if (!info.isEncoder || info.supportedTypes.none { it.equals(mime, true) }) continue
+            try {
+                val caps = info.getCapabilitiesForType(mime)
+                if (!caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)) continue
+                val video = caps.videoCapabilities ?: continue
+                val sizeRateOk = video.areSizeAndRateSupported(width, height, fps.toDouble())
+                val bitrateOk = try { video.bitrateRange.contains(bitrate) } catch (_: Throwable) { true }
+                if (!bitrateOk && sizeRateOk) continue
+                val hw = if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else
+                    !(info.name.startsWith("OMX.google.", true) || info.name.startsWith("c2.android.", true))
+                candidates.add(Candidate(info, hw, sizeRateOk))
+            } catch (_: Throwable) { }
+        }
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("Tidak ada encoder Surface yang terdaftar untuk " + mime + ". Coba codec lain atau turunkan resolusi/FPS.")
+        }
+
+        val ordered = candidates.sortedWith(
+            compareByDescending<Candidate> { it.hw && it.advertised }
+                .thenByDescending { it.hw }
+                .thenByDescending { it.advertised }
+        )
+        val errors = mutableListOf<String>()
+        for (candidate in ordered) {
+            var mediaCodec: MediaCodec? = null
+            var surface: Surface? = null
+            try {
+                val format = MediaFormat.createVideoFormat(mime, width, height).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                }
+                mediaCodec = MediaCodec.createByCodecName(candidate.info.name)
+                mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                surface = mediaCodec.createInputSurface()
+                mediaCodec.start()
+                return EncoderChoice(mediaCodec, surface, candidate.info, candidate.hw)
+            } catch (t: Throwable) {
+                errors.add(candidate.info.name + ": " + (t.message ?: t.javaClass.simpleName))
+                try { surface?.release() } catch (_: Throwable) { }
+                try { mediaCodec?.release() } catch (_: Throwable) { }
+            }
+        }
+        throw IllegalStateException(
+            "Semua encoder Surface gagal di " + width + "×" + height + " @ " + fps + " FPS. " +
+                errors.take(3).joinToString(" | ")
+        )
+    }
+
+    private data class DrainState(val track: Int, val started: Boolean, val eos: Boolean)
 
     private fun waitForHtml(html: String) {
         val latch = CountDownLatch(1)
         main.post {
             webView.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    latch.countDown()
-                }
+                override fun onPageFinished(view: WebView?, url: String?) { latch.countDown() }
             }
-            webView.loadDataWithBaseURL(
-                "https://appassets.androidplatform.net/",
-                html,
-                "text/html",
-                "UTF-8",
-                null
+            webView.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
+        }
+        if (!latch.await(30, TimeUnit.SECONDS)) throw IllegalStateException("HTML tidak selesai dimuat dalam 30 detik")
+        Thread.sleep(350)
+    }
+
+    private fun resizeWebView(width: Int, height: Int): Pair<Int, Int> {
+        val value = AtomicReference<Pair<Int, Int>?>(null)
+        val latch = CountDownLatch(1)
+        main.post {
+            value.set(webView.width.coerceAtLeast(1) to webView.height.coerceAtLeast(1))
+            webView.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
             )
+            webView.layout(0, 0, width, height)
+            latch.countDown()
         }
-        if (!latch.await(30, TimeUnit.SECONDS)) {
-            throw IllegalStateException("HTML tidak selesai dimuat dalam 30 detik")
-        }
-        Thread.sleep(450)
+        if (!latch.await(10, TimeUnit.SECONDS)) throw IllegalStateException("WebView gagal diukur")
+        return value.get() ?: throw IllegalStateException("Ukuran WebView tidak tersedia")
     }
 
-    private fun seekAnimations(timeSeconds: Double) {
+    private fun restoreWebView(width: Int, height: Int) {
+        val latch = CountDownLatch(1)
+        main.post {
+            webView.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+            )
+            webView.layout(0, 0, width, height)
+            latch.countDown()
+        }
+        latch.await(5, TimeUnit.SECONDS)
+    }
+
+    private fun seekAnimation(time: Double) {
         val latch = CountDownLatch(1)
         main.post {
             try {
-                val script = "(function(t) {" +
-                    "try {" +
-                    "document.getAnimations({subtree:true}).forEach(function(a){try{a.pause();a.currentTime=t*1000;}catch(e){}});" +
-                    "window.__DANZKU_RENDER_TIME__=t;" +
-                    "window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));" +
-                    "} catch(e) {}" +
-                    "return true;" +
-                    "})(" + timeSeconds.toString() + ");"
+                val script = "(function(t){try{document.getAnimations({subtree:true}).forEach(function(a){try{a.pause();a.currentTime=t*1000;}catch(e){}});window.__DANZKU_RENDER_TIME__=t;window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));}catch(e){}return true;})(" + time + ");"
                 webView.evaluateJavascript(script) { latch.countDown() }
-            } catch (_: Throwable) {
-                latch.countDown()
-            }
+            } catch (_: Throwable) { latch.countDown() }
         }
-        if (!latch.await(5, TimeUnit.SECONDS)) {
-            throw IllegalStateException("Timeout saat mengatur waktu animasi HTML")
-        }
+        if (!latch.await(5, TimeUnit.SECONDS)) throw IllegalStateException("Timeout mengatur animasi HTML")
     }
 
-    private fun captureFrame(width: Int, height: Int): Bitmap {
-        val result = AtomicReference<Bitmap?>()
+    private fun captureFrame(bitmap: Bitmap) {
         val latch = CountDownLatch(1)
+        val canvas = Canvas(bitmap)
         main.post {
             try {
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                webView.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-                )
-                webView.layout(0, 0, width, height)
-                webView.draw(Canvas(bitmap))
-                result.set(bitmap)
+                canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                webView.draw(canvas)
             } catch (t: Throwable) {
-                result.set(null)
-            } finally {
                 latch.countDown()
+                throw t
             }
+            latch.countDown()
         }
-        if (!latch.await(20, TimeUnit.SECONDS)) throw IllegalStateException("Timeout saat mengambil frame dari WebView")
-        return result.get() ?: throw IllegalStateException("Gagal mengambil frame WebView")
-    }
-
-    private fun chooseEncoder(width: Int, height: Int, fps: Int): Pair<MediaCodecInfo, Int> {
-        val candidates = mutableListOf<Pair<MediaCodecInfo, Int>>()
-        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-        for (info in codecs) {
-            if (!info.isEncoder) continue
-            val type = info.supportedTypes.firstOrNull { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } ?: continue
-            try {
-                val caps = info.getCapabilitiesForType(type)
-                val video = caps.videoCapabilities
-                if (video == null || !video.areSizeAndRateSupported(width, height, fps.toDouble())) continue
-                val color: Int
-                if (caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar)) {
-                    color = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
-                } else if (caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar)) {
-                    color = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
-                } else {
-                    continue
-                }
-                candidates.add(info to color)
-            } catch (_: Throwable) { }
-        }
-        if (candidates.isEmpty()) {
-            throw IllegalStateException("Tidak ada encoder H.264 dengan input YUV yang mendukung " + width + "×" + height + " @ " + fps + " fps. Gunakan resolusi lebih rendah atau render 4K lewat cloud.")
-        }
-        return candidates.sortedBy {
-            if (android.os.Build.VERSION.SDK_INT >= 29 && it.first.isHardwareAccelerated) 0 else 1
-        }.first()
-    }
-
-    private fun queueFrame(codec: MediaCodec, yuv: ByteArray, ptsUs: Long) {
-        var index = codec.dequeueInputBuffer(TIMEOUT_US)
-        var attempts = 0
-        while (index < 0 && attempts++ < 100) {
-            Thread.sleep(2)
-            index = codec.dequeueInputBuffer(TIMEOUT_US)
-        }
-        if (index < 0) throw IllegalStateException("Input encoder penuh; coba durasi lebih pendek atau resolusi lebih rendah")
-        val buffer = codec.getInputBuffer(index) ?: throw IllegalStateException("Input buffer encoder tidak tersedia")
-        buffer.clear()
-        if (buffer.remaining() < yuv.size) {
-            codec.queueInputBuffer(index, 0, 0, ptsUs, 0)
-            throw IllegalStateException("Ukuran input encoder terlalu kecil (" + buffer.remaining() + " byte; dibutuhkan " + yuv.size + ")")
-        }
-        buffer.put(yuv)
-        codec.queueInputBuffer(index, 0, yuv.size, ptsUs, 0)
+        if (!latch.await(20, TimeUnit.SECONDS)) throw IllegalStateException("Timeout mengambil frame dari HTML")
     }
 
     private fun drain(
-        codec: MediaCodec,
-        muxer: MediaMuxer?,
-        info: MediaCodec.BufferInfo,
-        endOfStream: Boolean,
-        onState: (trackIndex: Int, muxerStarted: Boolean) -> Unit
-    ): Boolean {
+        codec: MediaCodec, muxer: MediaMuxer, info: MediaCodec.BufferInfo,
+        end: Boolean, oldTrack: Int, oldStarted: Boolean
+    ): DrainState {
+        var track = oldTrack
+        var started = oldStarted
         var loops = 0
-        while (loops++ < 1000) {
-            val outputIndex = codec.dequeueOutputBuffer(info, if (endOfStream) TIMEOUT_US else 0)
+        while (loops++ < 300) {
+            val index = codec.dequeueOutputBuffer(info, if (end) 10_000L else 0L)
             when {
-                outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    if (!endOfStream) return false
-                    return false
-                }
-                outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (muxer == null) throw IllegalStateException("Muxer tidak tersedia")
-                    val track = muxer.addTrack(codec.outputFormat)
+                index == MediaCodec.INFO_TRY_AGAIN_LATER -> return DrainState(track, started, false)
+                index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    if (started) throw IllegalStateException("Format encoder berubah setelah muxer dimulai")
+                    track = muxer.addTrack(codec.outputFormat)
                     muxer.start()
-                    onState(track, true)
+                    started = true
                 }
-                outputIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
-                outputIndex >= 0 -> {
-                    val encoded = codec.getOutputBuffer(outputIndex)
-                    if (encoded != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                        val started = try {
-                            encoded.position(info.offset)
-                            encoded.limit(info.offset + info.size)
-                            muxer?.writeSampleData(0, encoded, info)
-                            true
-                        } catch (_: Throwable) {
-                            false
+                index == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
+                index >= 0 -> {
+                    val buffer = codec.getOutputBuffer(index)
+                    try {
+                        if (buffer != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            if (!started || track < 0) throw IllegalStateException("Muxer belum siap")
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            muxer.writeSampleData(track, buffer, info)
                         }
-                        if (!started) {
-                            codec.releaseOutputBuffer(outputIndex, false)
-                            throw IllegalStateException("Gagal menulis sample video ke MP4")
-                        }
+                        val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                        codec.releaseOutputBuffer(index, false)
+                        if (eos) return DrainState(track, started, true)
+                    } catch (t: Throwable) {
+                        try { codec.releaseOutputBuffer(index, false) } catch (_: Throwable) { }
+                        throw t
                     }
-                    val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                    codec.releaseOutputBuffer(outputIndex, false)
-                    if (eos) return true
                 }
             }
         }
-        return false
+        return DrainState(track, started, false)
+    }
+}
+
+private class EglSurfaceRenderer(surface: Surface, private val width: Int, private val height: Int) {
+    private var display = EGL14.EGL_NO_DISPLAY
+    private var eglContext = EGL14.EGL_NO_CONTEXT
+    private var eglSurface = EGL14.EGL_NO_SURFACE
+    private var program = 0
+    private var texture = 0
+    private lateinit var vertices: FloatBuffer
+    private var posHandle = 0
+    private var uvHandle = 0
+    private var textureHandle = 0
+
+    init {
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        check(display != EGL14.EGL_NO_DISPLAY) { "EGL display tidak tersedia" }
+        val version = IntArray(2)
+        check(EGL14.eglInitialize(display, version, 0, version, 1)) { "EGL gagal diinisialisasi" }
+        val attrs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+            EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT, 0x3142, 1, EGL14.EGL_NONE
+        )
+        val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
+        val count = IntArray(1)
+        check(EGL14.eglChooseConfig(display, attrs, 0, configs, 0, 1, count, 0) && count[0] > 0) { "Tidak ada EGL config encoder" }
+        val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+        eglContext = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttrs, 0)
+        check(eglContext != EGL14.EGL_NO_CONTEXT) { "Gagal membuat EGL context" }
+        eglSurface = EGL14.eglCreateWindowSurface(display, configs[0], surface, intArrayOf(EGL14.EGL_NONE), 0)
+        check(eglSurface != EGL14.EGL_NO_SURFACE) { "Gagal membuat EGL surface" }
+        check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "Gagal mengaktifkan EGL" }
+
+        program = createProgram(VERTEX, FRAGMENT)
+        posHandle = GLES20.glGetAttribLocation(program, "aPosition")
+        uvHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
+        textureHandle = GLES20.glGetUniformLocation(program, "uTexture")
+        val data = floatArrayOf(
+            -1f,-1f,0f,1f, 1f,-1f,1f,1f, -1f,1f,0f,0f,
+            -1f,1f,0f,0f, 1f,-1f,1f,1f, 1f,1f,1f,0f
+        )
+        vertices = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        vertices.put(data).position(0)
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        texture = ids[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glViewport(0, 0, width, height)
     }
 
-    private fun bitmapToYuv420(bitmap: Bitmap, width: Int, height: Int, colorFormat: Int): ByteArray {
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        val ySize = width * height
-        val out = ByteArray(ySize + ySize / 2)
-        for (row in 0 until height) {
-            val rowBase = row * width
-            for (col in 0 until width) {
-                val color = pixels[rowBase + col]
-                val r = (color shr 16) and 255
-                val g = (color shr 8) and 255
-                val b = color and 255
-                val y = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
-                out[rowBase + col] = y.coerceIn(0, 255).toByte()
-            }
-        }
-
-        val semiPlanar = colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
-        val uOffset = ySize
-        val vOffset = if (semiPlanar) -1 else ySize + ySize / 4
-        var chroma = 0
-        for (row in 0 until height step 2) {
-            for (col in 0 until width step 2) {
-                var sumU = 0
-                var sumV = 0
-                for (dy in 0..1) for (dx in 0..1) {
-                    val color = pixels[(row + dy) * width + col + dx]
-                    val r = (color shr 16) and 255
-                    val g = (color shr 8) and 255
-                    val b = color and 255
-                    sumU += (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).coerceIn(0, 255)
-                    sumV += (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).coerceIn(0, 255)
-                }
-                val u = (sumU / 4).toByte()
-                val v = (sumV / 4).toByte()
-                if (semiPlanar) {
-                    out[uOffset + chroma++] = u
-                    out[uOffset + chroma++] = v
-                } else {
-                    out[uOffset + chroma] = u
-                    out[vOffset + chroma] = v
-                    chroma++
-                }
-            }
-        }
-        return out
+    fun drawFrame(bitmap: Bitmap, ptsNs: Long) {
+        check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "EGL context hilang" }
+        GLES20.glViewport(0, 0, width, height)
+        GLES20.glUseProgram(program)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        GLES20.glUniform1i(textureHandle, 0)
+        vertices.position(0)
+        GLES20.glEnableVertexAttribArray(posHandle)
+        GLES20.glVertexAttribPointer(posHandle, 2, GLES20.GL_FLOAT, false, 16, vertices)
+        vertices.position(2)
+        GLES20.glEnableVertexAttribArray(uvHandle)
+        GLES20.glVertexAttribPointer(uvHandle, 2, GLES20.GL_FLOAT, false, 16, vertices)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+        GLES20.glDisableVertexAttribArray(posHandle)
+        GLES20.glDisableVertexAttribArray(uvHandle)
+        check(EGLExt.eglPresentationTimeANDROID(display, eglSurface, ptsNs)) { "Gagal set timestamp frame" }
+        check(EGL14.eglSwapBuffers(display, eglSurface)) { "GPU gagal mengirim frame ke encoder" }
     }
 
-    private fun bitrateFor(width: Int, height: Int): Int {
-        val pixels = width.toLong() * height.toLong()
-        return when {
-            pixels >= 3_000_000L -> 22_000_000
-            pixels >= 2_000_000L -> 14_000_000
-            else -> 7_000_000
+    fun release() {
+        if (display != EGL14.EGL_NO_DISPLAY) {
+            try { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) } catch (_: Throwable) { }
+            if (texture != 0) GLES20.glDeleteTextures(1, intArrayOf(texture), 0)
+            if (program != 0) GLES20.glDeleteProgram(program)
+            if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, eglSurface)
+            if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, eglContext)
+            EGL14.eglTerminate(display)
+            display = EGL14.EGL_NO_DISPLAY
         }
+    }
+
+    private fun createProgram(vs: String, fs: String): Int {
+        val vertex = shader(GLES20.GL_VERTEX_SHADER, vs)
+        val fragment = shader(GLES20.GL_FRAGMENT_SHADER, fs)
+        val id = GLES20.glCreateProgram()
+        GLES20.glAttachShader(id, vertex)
+        GLES20.glAttachShader(id, fragment)
+        GLES20.glLinkProgram(id)
+        val status = IntArray(1)
+        GLES20.glGetProgramiv(id, GLES20.GL_LINK_STATUS, status, 0)
+        GLES20.glDeleteShader(vertex)
+        GLES20.glDeleteShader(fragment)
+        check(status[0] == GLES20.GL_TRUE) { "GPU shader link gagal" }
+        return id
+    }
+
+    private fun shader(type: Int, source: String): Int {
+        val id = GLES20.glCreateShader(type)
+        GLES20.glShaderSource(id, source)
+        GLES20.glCompileShader(id)
+        val status = IntArray(1)
+        GLES20.glGetShaderiv(id, GLES20.GL_COMPILE_STATUS, status, 0)
+        if (status[0] != GLES20.GL_TRUE) {
+            val log = GLES20.glGetShaderInfoLog(id)
+            GLES20.glDeleteShader(id)
+            throw IllegalStateException("GPU shader error: " + log)
+        }
+        return id
     }
 
     companion object {
-        private const val TIMEOUT_US = 10_000L
+        private const val VERTEX = """
+            attribute vec4 aPosition;
+            attribute vec2 aTexCoord;
+            varying vec2 vTexCoord;
+            void main(){ gl_Position=aPosition; vTexCoord=aTexCoord; }
+        """
+        private const val FRAGMENT = """
+            precision mediump float;
+            varying vec2 vTexCoord;
+            uniform sampler2D uTexture;
+            void main(){ gl_FragColor=texture2D(uTexture,vTexCoord); }
+        """
     }
 }
