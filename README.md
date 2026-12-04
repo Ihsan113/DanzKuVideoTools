@@ -2,7 +2,7 @@
 
 A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays on the phone. There is no account, activation, token, cloud renderer or license server.
 
-## Version 0.9.2
+## Version 0.9.3
 
 ### Project settings in Editor
 - Resolution: 720p, 1080p, 2K, 4K and custom dimensions.
@@ -21,6 +21,14 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 - Preview and render inject/update the current metadata and CSS background overrides into a working HTML copy.
 - Prompt also requires a root #danzku-stage and the CSS variable --danzku-project-background.
 - Runtime globals expose project settings, duration and playback speed; HTML can listen to the danzku:project-settings event.
+
+
+### Prompt Studio visual controls
+- The Prompt page includes button-based choices for scene type, visual style, mood, motion language, camera movement, lighting and typography treatment.
+- Canvas settings are available directly on the Prompt page: 720p/1080p/2K/4K/custom size, aspect ratio, background mode, duration and playback speed.
+- Background color supports HEX entry, quick color swatches and an RGB slider color picker.
+- Prompt canvas settings write to the same project settings as Editor. Switching between Prompt and Editor keeps their controls synchronized.
+- The generated prompt is refreshed automatically when a button choice or the optional idea text changes. Editing the long prompt text is optional, not required.
 
 ### Export
 The Export page is focused on encoding:
