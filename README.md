@@ -2,7 +2,7 @@
 
 A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays on the phone. There is no account, activation, token, cloud renderer or license server.
 
-## Version 0.9.3
+## Version 0.9.6 (versionCode 15)
 
 ### Project settings in Editor
 - Resolution: 720p, 1080p, 2K, 4K and custom dimensions.
@@ -30,6 +30,15 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 - Prompt canvas settings write to the same project settings as Editor. Switching between Prompt and Editor keeps their controls synchronized.
 - The generated prompt is refreshed automatically when a button choice or the optional idea text changes. Editing the long prompt text is optional, not required.
 
+### Editor preview, project sync and import
+- Returning to Editor restores the current preview viewport and reapplies the active project settings at the current timeline position.
+- Preview playback and seeking use the same absolute-time `danzku:frame` event and `renderAt(timeSeconds)` contract, applying the selected playback speed once to the animation timeline.
+- Export shows a live summary of the Editor's resolution, aspect ratio, dimensions, duration, playback speed and background mode.
+- Hardware mode is validated before rendering and accepts MP4 with H.264 or H.265 only.
+- HTML import accepts HTML, XHTML and plain-text documents; empty files are rejected with a clear message.
+- Software frame progress logging is grouped to keep the debug log readable while retaining capture, encoder and error diagnostics.
+
+
 ### Export
 The Export page is focused on encoding:
 - Output containers: MP4, MOV and WebM.
@@ -37,13 +46,13 @@ The Export page is focused on encoding:
 - Frame rate: 24, 30, 60 and custom 1–60 FPS.
 - Bitrate: 1–100 Mbps.
 - Encoder presets: Fast (ultrafast), Balanced (veryfast), Quality (medium).
-- Render engine: Auto or Software.
+- Render engine: Auto, Hardware or Software.
 - Software CPU threads: Auto, 4, 6 or Max logical cores.
 
 ## Hardware preflight and fallback policy
 
 For MP4 H.264/H.265 in Auto mode:
-1. The renderer performs a short six-frame probe at the selected dimensions, FPS and bitrate.
+1. The renderer performs a short two-frame probe at the selected dimensions, FPS and bitrate.
 2. It tests MediaCodec Surface setup, WebView frame capture, EGL transfer, MediaMuxer output, EOS and MP4 finalization.
 3. If the probe fails, the temporary file is deleted and the complete project is rendered from frame one using the local FFmpegKit software encoder.
 4. If the probe passes, the main render is locked to hardware. A later failure stops the render and reports the reason. It does not silently discard processed frames and restart on CPU. The user can explicitly select Software and render again.
