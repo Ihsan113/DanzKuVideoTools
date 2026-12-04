@@ -217,7 +217,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         brand.addView(label("DANZKU", 10, cyan, true))
         brand.addView(label("Motion Studio", 20, textPrimary, true))
         topBar.addView(brand)
-        val version = label("v0.9.2", 10, textSecondary, true)
+        val version = label("v0.9.3", 10, textSecondary, true)
         topBar.addView(version)
         root.addView(topBar)
 
