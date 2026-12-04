@@ -116,6 +116,10 @@ internal class WebViewFrameCapture(private val webView: WebView) {
         val script = """
             (function(t, id) {
               try {
+                window.__DANZKU_EXPORT_CAPTURE__ = true;
+                if (typeof window.pauseDanzkuPreview === 'function') {
+                  window.pauseDanzkuPreview();
+                }
                 window.__DANZKU_RENDER_TIME__ = t;
                 if (document.getAnimations) {
                   document.getAnimations({subtree:true}).forEach(function(animation) {
@@ -154,6 +158,10 @@ internal class WebViewFrameCapture(private val webView: WebView) {
     fun release() {
         try {
             runOnMainBlocking("Melepas jembatan render HTML") {
+                webView.evaluateJavascript(
+                    "(function(){window.__DANZKU_EXPORT_CAPTURE__=false;if(typeof window.resumeDanzkuPreview==='function'){window.resumeDanzkuPreview();}})();",
+                    null
+                )
                 webView.removeJavascriptInterface(BRIDGE_NAME)
             }
         } catch (_: Throwable) {
