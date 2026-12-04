@@ -79,6 +79,7 @@ class MainActivity : Activity() {
     private var selectedVideoSpeed = "1×"
     private var selectedRenderSpeed = "Balanced"
     private var selectedCpuThreads = "Auto"
+    private var selectedCpuThreads = "Auto"
     private var renderInProgress = false
 
     private val prefs by lazy { getSharedPreferences("motion-studio", MODE_PRIVATE) }
@@ -524,6 +525,19 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         motionCard.addView(label("Fast: ultrafast  ·  Balanced: veryfast  ·  Quality: medium", 10, textSecondary, false))
         motionCard.addView(space(12))
 
+        motionCard.addView(label("CPU threads · software fallback", 11, textSecondary, true))
+        addChoiceGroup(motionCard, "cpuThreads", listOf("Auto", "4", "6", "Max"), selectedCpuThreads) { value ->
+            selectedCpuThreads = value
+            prefs.edit().putString("cpu_threads", value).apply()
+        }
+        motionCard.addView(space(5))
+        motionCard.addView(label(
+            "Detected " + Runtime.getRuntime().availableProcessors() +
+                " logical cores · Max uses all available encoder threads.",
+            10, textSecondary, false
+        ))
+        motionCard.addView(space(12))
+
         motionCard.addView(label("Codec video", 11, textSecondary, true))
         addChoiceGroup(motionCard, "codec", listOf("Auto", "H.264", "H.265", "VP9"), selectedCodec) {
             selectedCodec = it
@@ -795,7 +809,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val thumb = FrameLayout(this).apply {
             background = rounded(Color.rgb(18, 64, 93), 12)
         }
-        thumb.addView(label("▶", 20, cyan, true), FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER))
+        thumb.addView(iconView(R.drawable.ic_play, 25, cyan), FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER))
         row.addView(thumb, LinearLayout.LayoutParams(dp(52), dp(52)))
         val copy = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -837,7 +851,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             }
             val icon = FrameLayout(this).apply {
                 background = rounded(Color.rgb(16, 55, 79), 12)
-                addView(label("▶", 19, cyan, true), FrameLayout.LayoutParams(dp(50), dp(50), Gravity.CENTER))
+                addView(iconView(R.drawable.ic_play, 24, cyan), FrameLayout.LayoutParams(dp(50), dp(50), Gravity.CENTER))
             }
             row.addView(icon, LinearLayout.LayoutParams(dp(50), dp(50)))
             val details = LinearLayout(this).apply {
@@ -979,12 +993,14 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             else -> "Balanced"
         }
         selectedVideoSpeed = "1×"
+        selectedCpuThreads = if (name == "Balanced") "Auto" else "Max"
         selectedFormat = "MP4"
         selectedCodec = "Auto"
         setChoice("resolution", selectedResolution)
         setChoice("ratio", selectedRatio)
         setChoice("fps", selectedFps)
         setChoice("renderSpeed", selectedRenderSpeed)
+        setChoice("cpuThreads", selectedCpuThreads)
         setChoice("videoSpeed", selectedVideoSpeed)
         setChoice("bitrate", preset.third.toString())
         setChoice("format", selectedFormat)
@@ -1075,6 +1091,16 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         else -> "veryfast"
     }
 
+    private fun getCpuThreads(): Int {
+        val available = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        return when (selectedCpuThreads) {
+            "4" -> 4.coerceAtMost(available)
+            "6" -> 6.coerceAtMost(available)
+            "Max" -> available
+            else -> 0
+        }
+    }
+
     private fun getCodec(): String {
         if (selectedFormat == "WebM") return "VP9"
         return when (selectedCodec) {
@@ -1114,6 +1140,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val codec = getCodec()
         val outputFormat = selectedFormat
         val preset = getEncodePreset()
+        val cpuThreads = getCpuThreads()
         prefs.edit().putString("html", html).apply()
         preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
         setRendering(true, "Menyiapkan render lokal…")
@@ -1130,7 +1157,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                     bitrate = bitrate,
                     outputFormat = outputFormat,
                     playbackSpeed = playbackSpeed,
-                    encodePreset = preset
+                    encodePreset = preset,
+                    cpuThreads = cpuThreads
                 ) { percent, detail ->
                     runOnUiThread {
                         progress.progress = percent
