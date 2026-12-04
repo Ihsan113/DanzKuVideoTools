@@ -109,7 +109,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
     private fun buildUi() {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(background)
+            setBackgroundColor(this@MainActivity.background)
             isFillViewport = true
             clipToPadding = false
         }
