@@ -175,9 +175,12 @@ class SoftwareFallbackRenderer(
                             "capture=" + String.format(Locale.US, "%.2f", captureTotalMs / count) + " ms " +
                             "(JS=" + String.format(Locale.US, "%.2f", jsApplyTotalMs / count) + ", " +
                             "visual=" + String.format(Locale.US, "%.2f", visualCommitTotalMs / count) + ", " +
-                            (if (gpuCaptureActive) "ImageReader wait=" else "bitmap draw=") +
-                            String.format(Locale.US, "%.2f", imageWaitTotalMs / count) + " + bitmap copy=" +
-                            String.format(Locale.US, "%.2f", bitmapCopyTotalMs / count) + ") · " +
+                            (if (gpuCaptureActive) {
+                                "ImageReader wait=" + String.format(Locale.US, "%.2f", imageWaitTotalMs / count) +
+                                    " ms + Bitmap copy=" + String.format(Locale.US, "%.2f", bitmapCopyTotalMs / count)
+                            } else {
+                                "Bitmap draw/copy=" + String.format(Locale.US, "%.2f", bitmapCopyTotalMs / count)
+                            }) + ") · " +
                             "JPEG+disk=" + String.format(Locale.US, "%.2f", jpegWriteTotalMs / count) + " ms · " +
                             "capture max=" + String.format(Locale.US, "%.2f", captureMaxMs) + " ms · " +
                             "JPEG max=" + String.format(Locale.US, "%.2f", jpegWriteMaxMs) + " ms"
