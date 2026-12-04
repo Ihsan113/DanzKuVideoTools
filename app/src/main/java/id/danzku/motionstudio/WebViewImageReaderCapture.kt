@@ -154,6 +154,7 @@ internal class WebViewImageReaderCapture(
     }
 
     fun loadHtml(html: String, timeoutSeconds: Long = 30L) {
+        val imageSerialBeforeHtml = imageLock.withLock { imageSerial }
         val loaded = CountDownLatch(1)
         runOnMainBlocking("Memuat HTML GPU software") {
             val view = webView ?: throw IllegalStateException("GPU WebView belum dibuat")
@@ -172,11 +173,25 @@ internal class WebViewImageReaderCapture(
             val view = webView ?: throw IllegalStateException("GPU WebView sudah dilepas")
             view.postVisualStateCallback(requestIds.incrementAndGet(),
                 object : WebView.VisualStateCallback() {
-                    override fun onComplete(requestId: Long) { visual.countDown() }
+                    override fun onComplete(requestId: Long) {
+                        try {
+                            view.invalidate()
+                            presentation?.window?.decorView?.invalidate()
+                            view.postInvalidateOnAnimation()
+                        } finally {
+                            visual.countDown()
+                        }
+                    }
                 })
         }
         if (!visual.await(10L, TimeUnit.SECONDS)) {
             throw IllegalStateException("Komposisi awal GPU software tidak selesai")
+        }
+        if (!awaitImageSerialAfter(imageSerialBeforeHtml, 10_000L)) {
+            throw IllegalStateException(
+                "ImageReader tidak menerima buffer HTML awal · expectedAfter=" +
+                    imageSerialBeforeHtml + " · latest=" + imageSerial
+            )
         }
     }
 
@@ -239,11 +254,20 @@ internal class WebViewImageReaderCapture(
             if (frame.serialBeforeRequest < 0L) throw IllegalStateException("Serial ImageReader sebelum render tidak tersedia")
 
             val waitStart = System.nanoTime()
-            val image = awaitImageAfter(frame.serialBeforeRequest, timeoutSeconds)
+            // ImageReader can legitimately emit no new image for an unchanged frame.
+            // Reuse the last Bitmap in that case instead of stalling software export.
+            val image = awaitImageAfter(
+                frame.serialBeforeRequest,
+                minOf(120L, TimeUnit.SECONDS.toMillis(timeoutSeconds))
+            )
             val imageWaitMs = (System.nanoTime() - waitStart) / 1_000_000.0
             val copyStart = System.nanoTime()
-            try { copyImageToBitmap(image, bitmap) } finally { image.close() }
-            val copyMs = (System.nanoTime() - copyStart) / 1_000_000.0
+            val copyMs = if (image != null) {
+                try { copyImageToBitmap(image, bitmap) } finally { image.close() }
+                (System.nanoTime() - copyStart) / 1_000_000.0
+            } else {
+                0.0
+            }
             val js = frame.jsReadyNs.takeIf { it > 0L } ?: frame.startNs
             val visual = frame.visualReadyNs.takeIf { it > 0L } ?: js
             val end = System.nanoTime()
@@ -308,16 +332,30 @@ internal class WebViewImageReaderCapture(
         }
     }
 
-    private fun awaitImageAfter(serial: Long, timeoutSeconds: Long): Image {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+    private fun awaitImageSerialAfter(serial: Long, timeoutMillis: Long): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0L))
         return imageLock.withLock {
             while (imageSerial <= serial) {
                 readerError?.let { throw IllegalStateException("ImageReader gagal menerima frame GPU", it) }
                 val remaining = deadline - System.nanoTime()
-                if (remaining <= 0L) throw IllegalStateException("Timeout menunggu frame ImageReader baru")
+                if (remaining <= 0L) return@withLock false
                 imageAvailable.awaitNanos(remaining)
             }
-            val image = latestImage ?: throw IllegalStateException("ImageReader melaporkan frame kosong")
+            true
+        }
+    }
+
+    private fun awaitImageAfter(serial: Long, timeoutMillis: Long): Image? {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0L))
+        return imageLock.withLock {
+            while (imageSerial <= serial) {
+                readerError?.let { throw IllegalStateException("ImageReader gagal menerima frame GPU", it) }
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) break
+                imageAvailable.awaitNanos(remaining)
+            }
+            readerError?.let { throw IllegalStateException("ImageReader gagal menerima frame GPU", it) }
+            val image = latestImage
             latestImage = null
             image
         }
@@ -398,6 +436,8 @@ internal class WebViewImageReaderCapture(
                     }
                     if (!imageAdvanced) {
                         try {
+                            view.invalidate()
+                            presentation?.window?.decorView?.invalidate()
                             view.postInvalidateOnAnimation()
                         } catch (invalidateError: Throwable) {
                             finish(
