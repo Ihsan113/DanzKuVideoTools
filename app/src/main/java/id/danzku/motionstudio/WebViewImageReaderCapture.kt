@@ -386,7 +386,22 @@ internal class WebViewImageReaderCapture(
                 override fun onComplete(requestId: Long) {
                     if (pending.get() !== frame) return
                     frame.visualReadyNs = System.nanoTime()
+
+                    // Queue an actual View draw after the visual-state barrier.
+                    // The callback only guarantees readiness for the next draw; the
+                    // ImageReader needs a newly submitted buffer after this serial.
                     imageLock.withLock { frame.serialAtVisualReady = imageSerial }
+                    try {
+                        view.invalidate()
+                        view.postInvalidateOnAnimation()
+                        presentation?.window?.decorView?.invalidate()
+                    } catch (invalidateError: Throwable) {
+                        finish(
+                            frame,
+                            IllegalStateException("Gagal menjadwalkan redraw GPU ImageReader", invalidateError)
+                        )
+                        return
+                    }
                     frame.visualLatch.countDown()
                 }
             })
