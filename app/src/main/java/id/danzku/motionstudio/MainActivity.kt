@@ -411,17 +411,17 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         previewCard.addView(timeline)
         previewCard.addView(space(3))
         val playbackControls = horizontal()
-        previewPlayPauseButton = button("Play preview", true).apply {
+        previewPlayPauseButton = button("Play", true).apply {
             setOnClickListener {
                 if (previewIsPlaying) pausePreview() else playPreview()
             }
         }
-        val stopPreviewButton = button("Stop", false).apply {
+        val stopPreviewButton = button("Reset", false).apply {
             setOnClickListener { stopPreview() }
         }
-        playbackControls.addView(previewPlayPauseButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        playbackControls.addView(previewPlayPauseButton, LinearLayout.LayoutParams(0, dp(44), 1f))
         playbackControls.addView(spaceWidth(8))
-        playbackControls.addView(stopPreviewButton, LinearLayout.LayoutParams(0, dp(42), 0.62f))
+        playbackControls.addView(stopPreviewButton, LinearLayout.LayoutParams(0, dp(44), 1f))
         previewCard.addView(playbackControls)
         content.addView(previewCard)
         content.addView(space(11))
@@ -435,6 +435,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         sourceTitle.addView(label("Source HTML", 14, textPrimary, true))
         sourceTitle.addView(label("Edit struktur, style, dan script", 10, textSecondary, false))
         sourceHeader.addView(sourceTitle)
+        val importHeaderButton = smallTextButton("Impor HTML")
+        importHeaderButton.setOnClickListener { importHtml() }
+        sourceHeader.addView(importHeaderButton)
+        sourceHeader.addView(spaceWidth(6))
         editorToggle = smallTextButton("Buka editor")
         sourceHeader.addView(editorToggle)
         sourceCard.addView(sourceHeader)
@@ -461,13 +465,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         editorPanel.addView(space(10))
         editorPanel.addView(editor, LinearLayout.LayoutParams(-1, dp(210)))
         val sourceActions = horizontal()
-        val update = button("Terapkan", true)
+        val update = button("Terapkan ke preview", true)
         update.setOnClickListener { refreshPreview(); toast("Source diterapkan ke preview") }
-        val importButton = button("Impor HTML", false)
-        importButton.setOnClickListener { importHtml() }
-        sourceActions.addView(update, LinearLayout.LayoutParams(0, dp(42), 1f))
-        sourceActions.addView(spaceWidth(8))
-        sourceActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        sourceActions.addView(update, LinearLayout.LayoutParams(-1, dp(42)))
         editorPanel.addView(space(9))
         editorPanel.addView(sourceActions)
         sourceCard.addView(editorPanel)
@@ -1220,7 +1220,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewIsPlaying = true
         seekPreviewAnimation(previewStartPositionMs / 1000.0, resume = true)
-        previewPlayPauseButton.text = "Pause preview"
+        previewPlayPauseButton.text = "Pause"
         updateTimelinePosition(previewStartPositionMs)
         previewHandler.removeCallbacks(previewTicker)
         previewHandler.postDelayed(previewTicker, 40L)
@@ -1239,7 +1239,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         seekPreviewAnimation(safePosition / 1000.0, resume = false)
         previewStartPositionMs = safePosition
         updateTimelinePosition(safePosition)
-        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play preview"
+        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
     }
 
     private fun stopPreview() {
