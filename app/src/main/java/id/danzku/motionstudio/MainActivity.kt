@@ -213,7 +213,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         heroTop.addView(heroLogo, LinearLayout.LayoutParams(dp(64), dp(64)))
         hero.addView(heroTop)
         hero.addView(space(16))
-        val createButton = button("＋  Buat proyek baru", true).apply {
+        val createButton = button("Buat proyek baru", true).apply {
             textSize = 14f
             setOnClickListener { navigateTo("editor") }
         }
@@ -346,7 +346,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         sourceTitle.addView(label("Source HTML", 14, textPrimary, true))
         sourceTitle.addView(label("Edit struktur, style, dan script", 10, textSecondary, false))
         sourceHeader.addView(sourceTitle)
-        editorToggle = smallTextButton("Buka editor  ⌄")
+        editorToggle = smallTextButton("Buka editor")
         sourceHeader.addView(editorToggle)
         sourceCard.addView(sourceHeader)
 
@@ -385,11 +385,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         editorToggle.setOnClickListener {
             val opening = editorPanel.visibility != View.VISIBLE
             editorPanel.visibility = if (opening) View.VISIBLE else View.GONE
-            editorToggle.text = if (opening) "Tutup editor  ⌃" else "Buka editor  ⌄"
+            editorToggle.text = if (opening) "Tutup editor" else "Buka editor"
         }
         content.addView(sourceCard)
         content.addView(space(12))
-        content.addView(button("Lanjut ke pengaturan ekspor  →", true).apply {
+        content.addView(button("Lanjut ke pengaturan ekspor", true).apply {
             setOnClickListener { navigateTo("export") }
         }, LinearLayout.LayoutParams(-1, dp(48)))
         content.addView(space(12))
@@ -565,7 +565,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(motionCard)
         content.addView(space(12))
 
-        renderButton = button("▶  Render video di HP", true).apply {
+        renderButton = button("Render video di HP", true).apply {
             textSize = 14f
             setOnClickListener { renderLocal() }
         }
@@ -824,7 +824,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             10, textSecondary, false
         ))
         row.addView(copy)
-        row.addView(label("›", 22, textSecondary, false))
+        row.addView(iconView(R.drawable.ic_chevron_right, 18, textSecondary))
         recentHomeContainer.addView(row)
     }
 
@@ -868,7 +868,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             ))
             details.addView(label(item.optString("format", "MP4") + " · " + android.text.format.DateFormat.format("dd MMM, HH:mm", item.optLong("created")), 9, textSecondary, false))
             row.addView(details)
-            row.addView(label("›", 22, textSecondary, false))
+            row.addView(iconView(R.drawable.ic_chevron_right, 18, textSecondary))
             val wrap = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
             }
