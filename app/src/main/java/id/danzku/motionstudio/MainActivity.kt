@@ -575,7 +575,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(space(10))
 
         val actions = horizontal()
-        val generate = button("Buat ulang", false).apply {
+        val generate = button("Generate prompt", false).apply {
             setOnClickListener { refreshPromptOutput(); toast("Prompt diperbarui mengikuti setelan ekspor") }
         }
         val copy = button("Salin prompt lengkap", true).apply {
@@ -867,6 +867,47 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(space(10))
         content.addView(label("DanzKu Motion Studio · Create · Edit · Render", 11, textSecondary, false))
         return page.first
+    }
+
+    private fun updatePreviewViewport() {
+        if (!::previewStage.isInitialized || !::previewViewport.isInitialized) return
+
+        val aspect = when (selectedRatio) {
+            "9:16" -> 9.0 / 16.0
+            "1:1" -> 1.0
+            "4:5" -> 4.0 / 5.0
+            "21:9" -> 21.0 / 9.0
+            "Custom" -> {
+                val w = if (::ratioNumerator.isInitialized) ratioNumerator.text.toString().toDoubleOrNull() else null
+                val h = if (::ratioDenominator.isInitialized) ratioDenominator.text.toString().toDoubleOrNull() else null
+                if (w != null && h != null && w > 0.0 && h > 0.0) w / h else 16.0 / 9.0
+            }
+            else -> 16.0 / 9.0
+        }
+
+        val availableWidth = previewStage.width.takeIf { it > 0 } ?: dp(320)
+        val availableHeight = dp(220)
+        val targetWidth: Int
+        val targetHeight: Int
+        if (availableWidth.toDouble() / availableHeight > aspect) {
+            targetHeight = availableHeight
+            targetWidth = (availableHeight * aspect).toInt().coerceAtLeast(dp(88))
+        } else {
+            targetWidth = availableWidth
+            targetHeight = (availableWidth / aspect).toInt().coerceAtLeast(dp(88))
+        }
+
+        previewViewport.layoutParams = FrameLayout.LayoutParams(
+            targetWidth.coerceAtMost(availableWidth),
+            targetHeight.coerceAtMost(availableHeight),
+            Gravity.CENTER
+        )
+        previewViewport.requestLayout()
+        if (::previewRatioBadge.isInitialized) {
+            previewRatioBadge.text = if (selectedRatio == "Custom") {
+                "CUSTOM"
+            } else selectedRatio
+        }
     }
 
     private fun pageScroll(): Pair<ScrollView, LinearLayout> {
