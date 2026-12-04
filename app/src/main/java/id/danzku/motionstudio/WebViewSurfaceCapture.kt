@@ -202,11 +202,15 @@ internal class WebViewSurfaceCapture(
     }
 
     /**
-     * Applies one absolute animation timestamp, waits for Chromium's visual
-     * state commit, then waits for a newer VirtualDisplay frame to reach the
-     * SurfaceTexture. The EGL thread consumes that texture afterwards.
+     * Applies one absolute animation timestamp and waits for Chromium's visual
+     * state commit. A newer VirtualDisplay buffer is awaited only briefly:
+     * unchanged frames reuse the last acquired SurfaceTexture image.
      */
-    fun captureFrame(timeSeconds: Double, frameWaitTimeoutMs: Long = 120L): SurfaceCaptureMetrics {
+    fun captureFrame(
+        timeSeconds: Double,
+        timeoutSeconds: Long = 20L,
+        frameWaitTimeoutMs: Long = 120L
+    ): SurfaceCaptureMetrics {
         require(timeSeconds.isFinite() && timeSeconds >= 0.0) { "Waktu frame tidak valid" }
         val frame = PendingFrame(requestIds.incrementAndGet())
         check(pending.compareAndSet(null, frame)) { "GPU WebView masih menyiapkan frame sebelumnya" }
