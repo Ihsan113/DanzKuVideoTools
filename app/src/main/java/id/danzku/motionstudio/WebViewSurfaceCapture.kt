@@ -323,7 +323,23 @@ internal class WebViewSurfaceCapture(
                 override fun onComplete(requestId: Long) {
                     if (pending.get() !== frame) return
                     frame.visualReadyAtNs = System.nanoTime()
+
+                    // postVisualStateCallback means the DOM is ready for the next draw;
+                    // it does not itself guarantee that the Presentation has submitted a
+                    // new buffer to SurfaceTexture. Snapshot the serial first, then
+                    // explicitly invalidate the WebView so a post-callback draw is queued.
                     frame.surfaceSerialAtVisualReady = currentFrameSerial()
+                    try {
+                        view.invalidate()
+                        view.postInvalidateOnAnimation()
+                        presentation?.window?.decorView?.invalidate()
+                    } catch (invalidateError: Throwable) {
+                        finish(
+                            frame,
+                            IllegalStateException("Gagal menjadwalkan redraw GPU WebView", invalidateError)
+                        )
+                        return
+                    }
                     frame.visualReadyLatch.countDown()
                 }
             })
