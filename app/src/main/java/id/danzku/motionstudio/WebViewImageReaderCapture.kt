@@ -27,6 +27,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 internal data class ImageReaderCaptureMetrics(
     val jsApplyMs: Double,
@@ -52,7 +54,8 @@ internal class WebViewImageReaderCapture(
     private val requestIds = AtomicLong(0L)
     private val pending = AtomicReference<PendingFrame?>(null)
     private val released = AtomicBoolean(false)
-    private val imageMonitor = Object()
+    private val imageLock = ReentrantLock()
+    private val imageAvailable = imageLock.newCondition()
     private val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
 
     private var virtualDisplay: VirtualDisplay? = null
@@ -163,7 +166,7 @@ internal class WebViewImageReaderCapture(
         check(!released.get()) { "GPU ImageReader sudah dilepas" }
         val frame = PendingFrame(requestIds.incrementAndGet())
         check(pending.compareAndSet(null, frame)) { "GPU ImageReader masih menyiapkan frame sebelumnya" }
-        synchronized(imageMonitor) { readerError = null }
+        imageLock.withLock { readerError = null }
 
         val timeLiteral = java.lang.Double.toString(timeSeconds)
         val script = """
@@ -235,10 +238,10 @@ internal class WebViewImageReaderCapture(
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
-        synchronized(imageMonitor) {
+        imageLock.withLock {
             try { latestImage?.close() } catch (_: Throwable) { }
             latestImage = null
-            imageMonitor.notifyAll()
+            imageAvailable.signalAll()
         }
         try { reader.setOnImageAvailableListener(null, null) } catch (_: Throwable) { }
         try {
@@ -266,34 +269,34 @@ internal class WebViewImageReaderCapture(
 
     private fun onImageAvailable(source: ImageReader) {
         val image = try { source.acquireLatestImage() } catch (error: Throwable) {
-            synchronized(imageMonitor) {
+            imageLock.withLock {
                 readerError = error
-                imageMonitor.notifyAll()
+                imageAvailable.signalAll()
             }
             return
         } ?: return
-        synchronized(imageMonitor) {
+        imageLock.withLock {
             if (released.get()) image.close() else {
                 try { latestImage?.close() } catch (_: Throwable) { }
                 latestImage = image
                 imageSerial++
-                imageMonitor.notifyAll()
+                imageAvailable.signalAll()
             }
         }
     }
 
     private fun awaitImageAfter(serial: Long, timeoutSeconds: Long): Image {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
-        synchronized(imageMonitor) {
+        return imageLock.withLock {
             while (imageSerial <= serial) {
                 readerError?.let { throw IllegalStateException("ImageReader gagal menerima frame GPU", it) }
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0L) throw IllegalStateException("Timeout menunggu frame ImageReader baru")
-                TimeUnit.NANOSECONDS.timedWait(imageMonitor, remaining)
+                imageAvailable.awaitNanos(remaining)
             }
             val image = latestImage ?: throw IllegalStateException("ImageReader melaporkan frame kosong")
             latestImage = null
-            return image
+            image
         }
     }
 
@@ -357,7 +360,7 @@ internal class WebViewImageReaderCapture(
                 override fun onComplete(requestId: Long) {
                     if (pending.get() !== frame) return
                     frame.visualReadyNs = System.nanoTime()
-                    synchronized(imageMonitor) { frame.serialAtVisualReady = imageSerial }
+                    imageLock.withLock { frame.serialAtVisualReady = imageSerial }
                     frame.visualLatch.countDown()
                 }
             })
