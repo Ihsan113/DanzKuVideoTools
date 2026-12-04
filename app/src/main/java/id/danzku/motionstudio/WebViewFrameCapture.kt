@@ -218,7 +218,7 @@ internal class WebViewFrameCapture(private val webView: WebView) {
         failure.get()?.let { throw IllegalStateException("$operation gagal", it) }
     }
 
-    private class RenderBridge(
+    internal class RenderBridge(
         private val onReady: (Long, String?) -> Unit
     ) {
         @JavascriptInterface
