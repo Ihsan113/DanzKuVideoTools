@@ -63,7 +63,11 @@ class MainActivity : Activity() {
     private lateinit var fpsInput: EditText
     private lateinit var bitrateInput: EditText
     private lateinit var speedInput: EditText
-    private lateinit var durationSpinner: Spinner
+    private lateinit var durationInput: EditText
+    private lateinit var durationSeek: android.widget.SeekBar
+    private lateinit var durationValueLabel: TextView
+    private lateinit var backgroundHexInput: EditText
+    private lateinit var backgroundColorPreview: View
 
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
@@ -113,6 +117,10 @@ class MainActivity : Activity() {
     private var selectedVideoSpeed = "1×"
     private var selectedRenderSpeed = "Balanced"
     private var selectedCpuThreads = "Auto"
+    private var selectedRenderEngine = "Auto"
+    private var selectedBackgroundMode = "Original"
+    private var selectedBackgroundColor = "#071321"
+    private var projectSettings = MotionProjectSettings()
     private var renderInProgress = false
 
     private val prefs by lazy { getSharedPreferences("motion-studio", MODE_PRIVATE) }
@@ -148,6 +156,20 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         window.navigationBarColor = background
         window.decorView.systemUiVisibility = 0
         selectedCpuThreads = prefs.getString("cpu_threads", "Auto") ?: "Auto"
+        projectSettings = try {
+            MotionProjectSettings.fromJson(
+                org.json.JSONObject(prefs.getString("project_settings", "{}") ?: "{}")
+            )
+        } catch (_: Throwable) {
+            MotionProjectSettings()
+        }
+        selectedResolution = projectSettings.resolution
+        selectedRatio = projectSettings.aspectRatio
+        selectedVideoSpeed = if (projectSettings.playbackSpeed == projectSettings.playbackSpeed.toInt().toDouble()) {
+            projectSettings.playbackSpeed.toInt().toString() + "×"
+        } else projectSettings.playbackSpeed.toString() + "×"
+        selectedBackgroundMode = projectSettings.backgroundMode
+        selectedBackgroundColor = projectSettings.backgroundColor
         buildUi()
         editor.setText(prefs.getString("html", sampleHtml) ?: sampleHtml)
         refreshPreview()
