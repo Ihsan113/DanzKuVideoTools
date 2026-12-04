@@ -627,7 +627,6 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             setPadding(dp(16), dp(12), dp(16), dp(24))
         }
         val scroll = ScrollView(this).apply {
-            fillViewport = true
             isFillViewport = true
             clipToPadding = false
             setBackgroundColor(background)
@@ -1121,7 +1120,17 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                     }
                 }
                 val saved = saveVideo(result.file, result.outputFormat)
+                val outputName = saved.second.substringAfterLast("/")
                 runOnUiThread {
+                    addRecentHistory(
+                        outputName,
+                        saved.first,
+                        saved.second,
+                        result.width,
+                        result.height,
+                        result.fps,
+                        result.outputFormat
+                    )
                     val mode = if (result.hardwareAccelerated) "Hardware Surface" else "CPU software"
                     val fallback = result.fallbackReason?.let { " · fallback: " + it.take(100) } ?: ""
                     setRendering(
@@ -1212,7 +1221,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.3.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.5.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
@@ -1223,6 +1232,19 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             .setNegativeButton("Tutup", null)
             .show()
     }
+
+    private fun simpleSelection(action: () -> Unit) =
+        object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: android.widget.AdapterView<*>?,
+                view: View?,
+                position: Int,
+                id: Long
+            ) {
+                action()
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
 
     private fun spinner(values: Array<String>): Spinner {
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, values)
