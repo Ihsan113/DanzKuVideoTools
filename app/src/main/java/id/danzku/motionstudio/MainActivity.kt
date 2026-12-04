@@ -271,10 +271,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9d9e7;margin:0}
     }
 
     private fun dispatchCloud(token: String, html: String) {
+        val seconds = (duration.selectedItemPosition + 1) * 5
         setRendering(true, "Mengirim job 4K ke GitHub Actions…")
         thread(name = "cloud-render-dispatch") {
             try {
-                val seconds = (duration.selectedItemPosition + 1) * 5
                 CloudRenderClient.dispatch(token, html, "3840x2160", 30, seconds)
                 runOnUiThread {
                     setRendering(false, "Job 4K berhasil dikirim. Buka GitHub Actions untuk melihat proses dan artifact MP4.")
