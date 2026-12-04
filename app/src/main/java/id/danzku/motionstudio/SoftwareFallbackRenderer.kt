@@ -131,6 +131,8 @@ class SoftwareFallbackRenderer(
             var jsApplyTotalMs = 0.0
             var visualCommitTotalMs = 0.0
             var imageWaitTotalMs = 0.0
+            var imageBufferNewCount = 0
+            var imageBufferReuseCount = 0
             var bitmapCopyTotalMs = 0.0
             var jpegWriteTotalMs = 0.0
             var jpegWriteMaxMs = 0.0
@@ -182,7 +184,32 @@ class SoftwareFallbackRenderer(
                 visualCommitTotalMs += capture.visualCommitMs
                 imageWaitTotalMs += capture.imageWaitMs
                 bitmapCopyTotalMs += capture.bitmapCopyMs
-                if (index == 0) onLog("First HTML frame captured · path=" + captureModeLabel + " · t=" + animationTime + "s · " + String.format(Locale.US, "%.2f", capture.totalMs) + " ms")
+                when (capture.imageBufferUpdated) {
+                    true -> imageBufferNewCount++
+                    false -> imageBufferReuseCount++
+                    null -> Unit
+                }
+                if (index == 0) {
+                    val animationDriver = if (capture.hasRenderAt != null) {
+                        "renderAt=" + capture.hasRenderAt +
+                            " · renderAtCalled=" + capture.renderAtCalled +
+                            " · CSS animations=" + capture.cssAnimationCount
+                    } else {
+                        "animation driver diagnostics unavailable on CPU Bitmap path"
+                    }
+                    val imageState = when (capture.imageBufferUpdated) {
+                        true -> "new ImageReader buffer"
+                        false -> "reused previous ImageReader bitmap"
+                        null -> "CPU WebView Bitmap draw"
+                    }
+                    onLog(
+                        "First HTML frame captured · path=" + captureModeLabel +
+                            " · " + animationDriver +
+                            " · image=" + imageState +
+                            " · t=" + animationTime + "s · " +
+                            String.format(Locale.US, "%.2f", capture.totalMs) + " ms"
+                    )
+                }
 
                 val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ".jpg"
                 val frameFile = File(frameFolder, name)
@@ -210,6 +237,10 @@ class SoftwareFallbackRenderer(
                             } else {
                                 "Bitmap draw/copy=" + String.format(Locale.US, "%.2f", bitmapCopyTotalMs / count)
                             }) + ") · " +
+                            (if (captureModeLabel == "GPU WebView + ImageReader readback") {
+                                "ImageReader buffers=new " + imageBufferNewCount +
+                                    " / reused " + imageBufferReuseCount + " · "
+                            } else "") +
                             "JPEG+disk=" + String.format(Locale.US, "%.2f", jpegWriteTotalMs / count) + " ms · " +
                             "capture max=" + String.format(Locale.US, "%.2f", captureMaxMs) + " ms · " +
                             "JPEG max=" + String.format(Locale.US, "%.2f", jpegWriteMaxMs) + " ms"
