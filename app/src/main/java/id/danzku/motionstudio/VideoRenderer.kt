@@ -1,7 +1,6 @@
 package id.danzku.motionstudio
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -10,8 +9,11 @@ import android.media.MediaMuxer
 import android.opengl.EGL14
 import android.opengl.EGLExt
 import android.opengl.GLES20
-import android.opengl.GLUtils
+import android.opengl.GLES11Ext
+import android.graphics.SurfaceTexture
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import android.webkit.WebView
 import java.io.File
@@ -19,6 +21,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 data class RenderResult(
     val file: File,
@@ -36,7 +41,7 @@ data class RenderResult(
 private class HardwareEncoderSetupException(cause: Throwable) :
     IllegalStateException("Hardware encoder gagal saat inisialisasi", cause)
 
-private data class EglFrameMetrics(val uploadMs: Double, val drawMs: Double, val swapMs: Double)
+private data class EglFrameMetrics(val textureAcquireMs: Double, val drawMs: Double, val swapMs: Double)
 
 private class HardwareRenderFailureException(cause: Throwable) :
     IllegalStateException(
@@ -144,26 +149,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         require(bitrate in 500_000..100_000_000) { "Bitrate harus antara 0,5–100 Mbps" }
         require(mime == MediaFormat.MIMETYPE_VIDEO_AVC || mime == MediaFormat.MIMETYPE_VIDEO_HEVC) { "Codec belum didukung" }
 
-        val frameCapture = WebViewFrameCapture(webView)
-        val oldSize: Pair<Int, Int>
-        try {
-            frameCapture.loadHtml(html)
-            oldSize = frameCapture.resize(width, height)
-        } catch (setupError: Throwable) {
-            frameCapture.release()
-            throw setupError
-        }
-        val frame = try {
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        } catch (oom: OutOfMemoryError) {
-            try {
-                frameCapture.restoreSize(oldSize.first, oldSize.second)
-            } finally {
-                frameCapture.release()
-            }
-            throw IllegalStateException("RAM tidak cukup untuk frame " + width + "×" + height + ". Tutup aplikasi lain atau turunkan resolusi.", oom)
-        }
-
+        var frameCapture: WebViewSurfaceCapture? = null
         var codec: MediaCodec? = null
         var inputSurface: Surface? = null
         var egl: EglSurfaceRenderer? = null
@@ -174,7 +160,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         val output = File(context.cacheDir, "danzku-" + System.currentTimeMillis() + ".mp4")
 
         try {
-            onLog("Preparing WebView capture and encoder Surface")
+            onLog("Preparing hardware-accelerated WebView SurfaceTexture and encoder Surface")
             val encoder = try {
                 createSurfaceEncoder(width, height, fps, bitrate, mime, onLog)
             } catch (setupError: Throwable) {
@@ -185,7 +171,19 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             inputSurface = encoder.surface
             codecStarted = true
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            egl = EglSurfaceRenderer(inputSurface, width, height)
+            val activeEgl = EglSurfaceRenderer(inputSurface, width, height)
+            egl = activeEgl
+            val activeFrameCapture = WebViewSurfaceCapture(
+                context = context,
+                outputSurface = activeEgl.captureSurface,
+                width = width,
+                height = height,
+                currentFrameSerial = { activeEgl.currentFrameSerial() },
+                awaitFrameAfter = { serial, timeout -> activeEgl.awaitFrameAfter(serial, timeout) }
+            )
+            frameCapture = activeFrameCapture
+            activeFrameCapture.loadHtml(html)
+            onLog("WebView export capture=GPU SurfaceTexture · no 4K Bitmap readback/upload")
 
             val requestedFrames = seconds * fps
             val totalFrames = frameLimit?.coerceIn(1, requestedFrames) ?: requestedFrames
@@ -194,24 +192,24 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             var captureMaxMs = 0.0
             var jsApplyTotalMs = 0.0
             var visualCommitTotalMs = 0.0
-            var bitmapDrawTotalMs = 0.0
-            var gpuUploadTotalMs = 0.0
+            var surfaceWaitTotalMs = 0.0
+            var textureAcquireTotalMs = 0.0
             var gpuDrawTotalMs = 0.0
             var eglSwapTotalMs = 0.0
             var drainTotalMs = 0.0
             for (index in 0 until totalFrames) {
                 // Use frame-index rational time directly; do not quantize via microseconds first.
                 val ptsNs = index.toLong() * 1_000_000_000L / fps
-                val capture = frameCapture.captureFrame(index.toDouble() / fps * playbackSpeed, frame)
+                val capture = activeFrameCapture.captureFrame(index.toDouble() / fps * playbackSpeed)
                 captureTotalMs += capture.totalMs
                 captureMaxMs = maxOf(captureMaxMs, capture.totalMs)
                 jsApplyTotalMs += capture.jsApplyMs
                 visualCommitTotalMs += capture.visualCommitMs
-                bitmapDrawTotalMs += capture.bitmapDrawMs
-                if (index == 0) onLog("First HTML frame captured · " + String.format(Locale.US, "%.2f", capture.totalMs) + " ms")
+                surfaceWaitTotalMs += capture.surfaceWaitMs
+                if (index == 0) onLog("First GPU WebView frame ready · " + String.format(Locale.US, "%.2f", capture.totalMs) + " ms")
 
-                val eglMetrics = egl.drawFrame(frame, ptsNs)
-                gpuUploadTotalMs += eglMetrics.uploadMs
+                val eglMetrics = activeEgl.drawSurfaceFrame(ptsNs)
+                textureAcquireTotalMs += eglMetrics.textureAcquireMs
                 gpuDrawTotalMs += eglMetrics.drawMs
                 eglSwapTotalMs += eglMetrics.swapMs
 
@@ -225,19 +223,19 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 if (index % maxOf(1, fps) == 0 || index == totalFrames - 1) {
                     val count = completedFrames.toDouble()
                     onLog(
-                        "Frame timing [" + completedFrames + "/" + totalFrames + "] avg " +
+                        "GPU frame timing [" + completedFrames + "/" + totalFrames + "] avg " +
                             "capture=" + String.format(Locale.US, "%.2f", captureTotalMs / count) + " ms " +
                             "(JS=" + String.format(Locale.US, "%.2f", jsApplyTotalMs / count) + ", " +
                             "visual=" + String.format(Locale.US, "%.2f", visualCommitTotalMs / count) + ", " +
-                            "bitmap=" + String.format(Locale.US, "%.2f", bitmapDrawTotalMs / count) + ") · " +
-                            "GL upload=" + String.format(Locale.US, "%.2f", gpuUploadTotalMs / count) + " ms · " +
+                            "SurfaceTexture wait=" + String.format(Locale.US, "%.2f", surfaceWaitTotalMs / count) + ") · " +
+                            "texture acquire=" + String.format(Locale.US, "%.2f", textureAcquireTotalMs / count) + " ms · " +
                             "GL draw=" + String.format(Locale.US, "%.2f", gpuDrawTotalMs / count) + " ms · " +
                             "EGL swap=" + String.format(Locale.US, "%.2f", eglSwapTotalMs / count) + " ms · " +
                             "codec drain=" + String.format(Locale.US, "%.2f", drainTotalMs / count) + " ms · " +
                             "capture max=" + String.format(Locale.US, "%.2f", captureMaxMs) + " ms"
                     )
                     val framePercent = (completedFrames * 94f / totalFrames).toInt().coerceIn(1, 94)
-                    onProgress(framePercent, "Frame " + completedFrames + "/" + totalFrames + " · WebView capture + GPU submit · " + encoder.info.name)
+                    onProgress(framePercent, "GPU WebView frame " + completedFrames + "/" + totalFrames + " · " + encoder.info.name)
                 }
             }
 
@@ -272,18 +270,14 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             if (t is HardwareEncoderSetupException || t is HardwareRenderFailureException) throw t
             throw HardwareRenderFailureException(t)
         } finally {
+            // Stop the virtual display/presentation before its EGL SurfaceTexture is released.
+            try { frameCapture?.release() } catch (_: Throwable) { }
             try { egl?.release() } catch (_: Throwable) { }
             try { if (codecStarted) codec?.stop() } catch (_: Throwable) { }
             try { codec?.release() } catch (_: Throwable) { }
             try { inputSurface?.release() } catch (_: Throwable) { }
             try { if (muxerStarted) muxer?.stop() } catch (_: Throwable) { }
             try { muxer?.release() } catch (_: Throwable) { }
-            frame.recycle()
-            try {
-                frameCapture.restoreSize(oldSize.first, oldSize.second)
-            } finally {
-                frameCapture.release()
-            }
         }
     }
 
@@ -408,11 +402,20 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
     private var eglContext = EGL14.EGL_NO_CONTEXT
     private var eglSurface = EGL14.EGL_NO_SURFACE
     private var program = 0
-    private var texture = 0
+    private var sourceTextureId = 0
+    private lateinit var sourceTexture: SurfaceTexture
+    lateinit var captureSurface: Surface
+        private set
     private lateinit var vertices: FloatBuffer
+    private val textureMatrix = FloatArray(16)
     private var posHandle = 0
     private var uvHandle = 0
     private var textureHandle = 0
+    private var textureMatrixHandle = 0
+
+    private val frameLock = ReentrantLock()
+    private val frameAvailable = frameLock.newCondition()
+    private var frameSerial = 0L
 
     init {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -434,44 +437,86 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         check(eglSurface != EGL14.EGL_NO_SURFACE) { "Gagal membuat EGL surface" }
         check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "Gagal mengaktifkan EGL" }
 
+        val extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty()
+        check(extensions.contains("GL_OES_EGL_image_external")) {
+            "GPU tidak mendukung GL_OES_EGL_image_external untuk capture SurfaceTexture"
+        }
         program = createProgram(VERTEX, FRAGMENT)
         posHandle = GLES20.glGetAttribLocation(program, "aPosition")
         uvHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
         textureHandle = GLES20.glGetUniformLocation(program, "uTexture")
+        textureMatrixHandle = GLES20.glGetUniformLocation(program, "uTexMatrix")
+        check(posHandle >= 0 && uvHandle >= 0 && textureHandle >= 0 && textureMatrixHandle >= 0) {
+            "Shader GPU SurfaceTexture tidak lengkap"
+        }
+
         val data = floatArrayOf(
             -1f,-1f,0f,1f, 1f,-1f,1f,1f, -1f,1f,0f,0f,
             -1f,1f,0f,0f, 1f,-1f,1f,1f, 1f,1f,1f,0f
         )
         vertices = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         vertices.put(data).position(0)
-        val ids = IntArray(1)
-        GLES20.glGenTextures(1, ids, 0)
-        texture = ids[0]
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexImage2D(
-            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
-            width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
+
+        val textureIds = IntArray(1)
+        GLES20.glGenTextures(1, textureIds, 0)
+        sourceTextureId = textureIds[0]
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, sourceTextureId)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+        val maxTextureSize = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0)
+        check(width <= maxTextureSize[0] && height <= maxTextureSize[0]) {
+            "Resolusi " + width + "×" + height + " melebihi batas tekstur GPU " + maxTextureSize[0] + " px"
+        }
+
+        sourceTexture = SurfaceTexture(sourceTextureId)
+        sourceTexture.setDefaultBufferSize(width, height)
+        sourceTexture.setOnFrameAvailableListener(
+            {
+                frameLock.withLock {
+                    frameSerial += 1L
+                    frameAvailable.signalAll()
+                }
+            },
+            Handler(Looper.getMainLooper())
         )
+        captureSurface = Surface(sourceTexture)
         GLES20.glViewport(0, 0, width, height)
     }
 
-    fun drawFrame(bitmap: Bitmap, ptsNs: Long): EglFrameMetrics {
+    fun currentFrameSerial(): Long = frameLock.withLock { frameSerial }
+
+    fun awaitFrameAfter(serial: Long, timeoutSeconds: Long) {
+        frameLock.withLock {
+            var remainingNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds)
+            while (frameSerial <= serial) {
+                if (remainingNanos <= 0L) {
+                    throw IllegalStateException("Timeout menunggu frame baru dari VirtualDisplay SurfaceTexture")
+                }
+                remainingNanos = frameAvailable.awaitNanos(remainingNanos)
+            }
+        }
+    }
+
+    fun drawSurfaceFrame(ptsNs: Long): EglFrameMetrics {
         check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "EGL context hilang" }
+
+        val acquireStartedNs = System.nanoTime()
+        sourceTexture.updateTexImage()
+        sourceTexture.getTransformMatrix(textureMatrix)
+        val textureAcquireMs = (System.nanoTime() - acquireStartedNs) / 1_000_000.0
+
         GLES20.glViewport(0, 0, width, height)
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
-
-        val uploadStartedNs = System.nanoTime()
-        GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
-        val uploadMs = (System.nanoTime() - uploadStartedNs) / 1_000_000.0
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, sourceTextureId)
+        GLES20.glUniform1i(textureHandle, 0)
+        GLES20.glUniformMatrix4fv(textureMatrixHandle, 1, false, textureMatrix, 0)
 
         val drawStartedNs = System.nanoTime()
-        GLES20.glUniform1i(textureHandle, 0)
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(posHandle)
         GLES20.glVertexAttribPointer(posHandle, 2, GLES20.GL_FLOAT, false, 16, vertices)
@@ -487,13 +532,16 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         check(EGLExt.eglPresentationTimeANDROID(display, eglSurface, ptsNs)) { "Gagal set timestamp frame" }
         check(EGL14.eglSwapBuffers(display, eglSurface)) { "GPU gagal mengirim frame ke encoder" }
         val swapMs = (System.nanoTime() - swapStartedNs) / 1_000_000.0
-        return EglFrameMetrics(uploadMs, drawMs, swapMs)
+        return EglFrameMetrics(textureAcquireMs, drawMs, swapMs)
     }
 
     fun release() {
         if (display != EGL14.EGL_NO_DISPLAY) {
+            try { sourceTexture.setOnFrameAvailableListener(null) } catch (_: Throwable) { }
+            try { captureSurface.release() } catch (_: Throwable) { }
+            try { sourceTexture.release() } catch (_: Throwable) { }
             try { EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) } catch (_: Throwable) { }
-            if (texture != 0) GLES20.glDeleteTextures(1, intArrayOf(texture), 0)
+            if (sourceTextureId != 0) GLES20.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
             if (program != 0) GLES20.glDeleteProgram(program)
             if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, eglSurface)
             if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, eglContext)
@@ -513,7 +561,7 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         GLES20.glGetProgramiv(id, GLES20.GL_LINK_STATUS, status, 0)
         GLES20.glDeleteShader(vertex)
         GLES20.glDeleteShader(fragment)
-        check(status[0] == GLES20.GL_TRUE) { "GPU shader link gagal" }
+        check(status[0] == GLES20.GL_TRUE) { "GPU shader link gagal: " + GLES20.glGetProgramInfoLog(id) }
         return id
     }
 
@@ -539,10 +587,15 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
             void main(){ gl_Position=aPosition; vTexCoord=aTexCoord; }
         """
         private const val FRAGMENT = """
+            #extension GL_OES_EGL_image_external : require
             precision mediump float;
             varying vec2 vTexCoord;
-            uniform sampler2D uTexture;
-            void main(){ gl_FragColor=texture2D(uTexture,vTexCoord); }
+            uniform samplerExternalOES uTexture;
+            uniform mat4 uTexMatrix;
+            void main(){
+                vec2 uv = (uTexMatrix * vec4(vTexCoord, 0.0, 1.0)).xy;
+                gl_FragColor = texture2D(uTexture, uv);
+            }
         """
     }
 }
