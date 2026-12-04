@@ -169,11 +169,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val editorActions = horizontal()
         val update = button("Update preview", true)
         update.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
-        val import = button("Import HTML", false)
-        import.setOnClickListener { importHtml() }
+        val importButton = button("Import HTML", false)
+        importButton.setOnClickListener { importHtml() }
         editorActions.addView(update, LinearLayout.LayoutParams(0, dp(42), 1f))
         editorActions.addView(spaceWidth(8))
-        editorActions.addView(import, LinearLayout.LayoutParams(0, dp(42), 1f))
+        editorActions.addView(importButton, LinearLayout.LayoutParams(0, dp(42), 1f))
         editorCard.addView(space(10))
         editorCard.addView(editorActions)
         page.addView(editorCard)
