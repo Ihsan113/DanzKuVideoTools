@@ -235,18 +235,20 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
 
     private fun captureFrame(bitmap: Bitmap) {
         val latch = CountDownLatch(1)
+        val error = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val canvas = Canvas(bitmap)
         main.post {
             try {
                 canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
                 webView.draw(canvas)
             } catch (t: Throwable) {
+                error.set(t)
+            } finally {
                 latch.countDown()
-                throw t
             }
-            latch.countDown()
         }
         if (!latch.await(20, TimeUnit.SECONDS)) throw IllegalStateException("Timeout mengambil frame dari HTML")
+        error.get()?.let { throw IllegalStateException("Gagal menggambar frame HTML", it) }
     }
 
     private fun drain(
