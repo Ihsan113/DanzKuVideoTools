@@ -119,7 +119,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(background)
+            setBackgroundColor(this@MainActivity.background)
         }
 
         val topBar = horizontal().apply {
@@ -629,7 +629,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setBackgroundColor(background)
+            setBackgroundColor(this@MainActivity.background)
             addView(content)
         }
         return scroll to content
