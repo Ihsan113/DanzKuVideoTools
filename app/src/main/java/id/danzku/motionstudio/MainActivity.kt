@@ -727,7 +727,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             return
         }
         activeTab = key
-        pages.forEach { (name, view) -> view.visibility = if (name == key) View.VISIBLE else View.INVISIBLE }
+        pages.forEach { (name, view) ->
+            view.visibility = if (name == key || name == "editor") View.VISIBLE else View.INVISIBLE
+        }
+        pages[key]?.let { screenHost.bringChildToFront(it) }
         navItems.forEach { (name, view) ->
             val active = name == key
             view.background = rounded(if (active) Color.rgb(23, 51, 70) else Color.TRANSPARENT, 14)
