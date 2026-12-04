@@ -52,8 +52,11 @@ class SoftwareFallbackRenderer(
         val bitmap = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (oom: OutOfMemoryError) {
-            frameCapture.restoreSize(oldSize.first, oldSize.second)
-            frameCapture.release()
+            try {
+                frameCapture.restoreSize(oldSize.first, oldSize.second)
+            } finally {
+                frameCapture.release()
+            }
             throw IllegalStateException(
                 "RAM tidak cukup untuk frame software " + width + "×" + height +
                     ". Turunkan resolusi atau tutup aplikasi lain.",
@@ -133,8 +136,11 @@ class SoftwareFallbackRenderer(
         } finally {
             frameFolder.deleteRecursively()
             bitmap.recycle()
-            frameCapture.restoreSize(oldSize.first, oldSize.second)
-            frameCapture.release()
+            try {
+                frameCapture.restoreSize(oldSize.first, oldSize.second)
+            } finally {
+                frameCapture.release()
+            }
         }
     }
 
