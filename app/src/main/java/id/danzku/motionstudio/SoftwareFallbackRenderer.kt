@@ -175,7 +175,7 @@ class SoftwareFallbackRenderer(
                             "capture=" + String.format(Locale.US, "%.2f", captureTotalMs / count) + " ms " +
                             "(JS=" + String.format(Locale.US, "%.2f", jsApplyTotalMs / count) + ", " +
                             "visual=" + String.format(Locale.US, "%.2f", visualCommitTotalMs / count) + ", " +
-                            (gpuCaptureActive ? "ImageReader wait=" : "bitmap draw=") +
+                            (if (gpuCaptureActive) "ImageReader wait=" else "bitmap draw=") +
                             String.format(Locale.US, "%.2f", imageWaitTotalMs / count) + " + bitmap copy=" +
                             String.format(Locale.US, "%.2f", bitmapCopyTotalMs / count) + ") · " +
                             "JPEG+disk=" + String.format(Locale.US, "%.2f", jpegWriteTotalMs / count) + " ms · " +
