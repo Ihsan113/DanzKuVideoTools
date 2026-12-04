@@ -49,8 +49,8 @@ internal class WebViewImageReaderCapture(
     private val height: Int
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val imageThread = HandlerThread("DanzKu-Software-ImageReader").apply { start() }
-    private val imageHandler = Handler(imageThread.looper)
+    private val imageThread = HandlerThread("DanzKu-Software-ImageReader")
+    private lateinit var imageHandler: Handler
     private val requestIds = AtomicLong(0L)
     private val pending = AtomicReference<PendingFrame?>(null)
     private val released = AtomicBoolean(false)
@@ -58,6 +58,7 @@ internal class WebViewImageReaderCapture(
     private val imageAvailable = imageLock.newCondition()
     private val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
 
+    private var reader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
     private var webView: WebView? = null
@@ -83,12 +84,16 @@ internal class WebViewImageReaderCapture(
     init {
         require(width > 0 && height > 0) { "Ukuran ImageReader tidak valid" }
         try {
-            reader.setOnImageAvailableListener({ source -> onImageAvailable(source) }, imageHandler)
+            imageThread.start()
+            imageHandler = Handler(imageThread.looper)
+            val activeReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            reader = activeReader
+            activeReader.setOnImageAvailableListener({ source -> onImageAvailable(source) }, imageHandler)
             runOnMainBlocking("Membuat GPU WebView ImageReader") {
                 val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
                 val density = context.resources.displayMetrics.densityDpi.coerceAtLeast(1)
                 val display = manager.createVirtualDisplay(
-                    "DanzKu-Software-GPU-Capture", width, height, density, reader.surface,
+                    "DanzKu-Software-GPU-Capture", width, height, density, activeReader.surface,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
                 ) ?: throw IllegalStateException("Android tidak dapat membuat VirtualDisplay untuk frame software")
                 virtualDisplay = display
@@ -243,7 +248,7 @@ internal class WebViewImageReaderCapture(
             latestImage = null
             imageAvailable.signalAll()
         }
-        try { reader.setOnImageAvailableListener(null, null) } catch (_: Throwable) { }
+        try { reader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) { }
         try {
             runOnMainBlocking("Melepas GPU WebView ImageReader") {
                 val view = webView
@@ -262,8 +267,8 @@ internal class WebViewImageReaderCapture(
         } catch (_: Throwable) {
             // Cleanup must not replace the original export error.
         } finally {
-            try { reader.close() } catch (_: Throwable) { }
-            try { imageThread.quitSafely() } catch (_: Throwable) { }
+            try { reader?.close() } catch (_: Throwable) { }
+            try { if (imageThread.isAlive) imageThread.quitSafely() } catch (_: Throwable) { }
         }
     }
 
