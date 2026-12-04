@@ -613,6 +613,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         durationSpinner.setSelection(1)
         durationSpinner.onItemSelectedListener = simpleSelection {
             if (::timeline.isInitialized && ::timelineLabel.isInitialized) {
+                pausePreviewAt(0)
                 val durationMs = getDurationSeconds() * 1000
                 timelineLabel.text = formatTime(0) + " / " + formatTime(durationMs)
                 timeline.progress = 0
@@ -816,6 +817,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 ColorStateList.valueOf(if (active) cyan else textSecondary)
             (column.getChildAt(2) as TextView).setTextColor(if (active) cyan else textSecondary)
         }
+        if (key != "editor" && previewIsPlaying) pausePreview()
         if (key == "projects") refreshProjects()
         if (key == "editor") refreshPreview()
     }
@@ -968,11 +970,85 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }
     }
 
-    private fun seekPreviewAnimation(timeSeconds: Double) {
+    private fun playPreview() {
+        if (!::preview.isInitialized || !::timeline.isInitialized) return
+        val durationMs = getDurationSeconds() * 1000
+        var positionMs = durationMs * timeline.progress / timeline.max.coerceAtLeast(1)
+        if (positionMs >= durationMs) positionMs = 0
+        startPreviewPlayback(positionMs)
+    }
+
+    private fun startPreviewPlayback(positionMs: Int) {
+        if (!::preview.isInitialized) return
+        val durationMs = getDurationSeconds() * 1000
+        previewStartPositionMs = positionMs.coerceIn(0, durationMs)
+        previewStartRealtimeMs = SystemClock.elapsedRealtime()
+        previewIsPlaying = true
+        seekPreviewAnimation(previewStartPositionMs / 1000.0, resume = true)
+        previewPlayPauseButton.text = "Pause preview"
+        updateTimelinePosition(previewStartPositionMs)
+        previewHandler.removeCallbacks(previewTicker)
+        previewHandler.postDelayed(previewTicker, 40L)
+    }
+
+    private fun pausePreview() {
+        val position = currentPreviewPositionMs()
+        pausePreviewAt(position)
+    }
+
+    private fun pausePreviewAt(positionMs: Int) {
+        previewIsPlaying = false
+        previewHandler.removeCallbacks(previewTicker)
+        val durationMs = if (::durationSpinner.isInitialized) getDurationSeconds() * 1000 else 10_000
+        val safePosition = positionMs.coerceIn(0, durationMs)
+        seekPreviewAnimation(safePosition / 1000.0, resume = false)
+        previewStartPositionMs = safePosition
+        updateTimelinePosition(safePosition)
+        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play preview"
+    }
+
+    private fun stopPreview() {
+        pausePreviewAt(0)
+    }
+
+    private fun currentPreviewPositionMs(): Int {
+        if (!::timeline.isInitialized) return 0
+        if (!previewIsPlaying) {
+            val durationMs = getDurationSeconds() * 1000
+            return durationMs * timeline.progress / timeline.max.coerceAtLeast(1)
+        }
+        val durationMs = getDurationSeconds() * 1000
+        val elapsed = (SystemClock.elapsedRealtime() - previewStartRealtimeMs).toInt()
+        return (previewStartPositionMs + elapsed).coerceIn(0, durationMs)
+    }
+
+    private fun updateTimelinePosition(positionMs: Int) {
+        if (!::timeline.isInitialized || !::timelineLabel.isInitialized) return
+        val durationMs = if (::durationSpinner.isInitialized) getDurationSeconds() * 1000 else 10_000
+        val safePosition = positionMs.coerceIn(0, durationMs)
+        timeline.progress = (safePosition.toLong() * timeline.max / durationMs.coerceAtLeast(1)).toInt()
+        timelineLabel.text = formatTime(safePosition) + " / " + formatTime(durationMs)
+    }
+
+    private fun seekPreviewAnimation(timeSeconds: Double, resume: Boolean = false) {
         if (!::preview.isInitialized) return
         val safeTime = timeSeconds.coerceAtLeast(0.0)
-        val script = "(function(t){document.getAnimations({subtree:true}).forEach(function(a){try{a.pause();a.currentTime=t*1000;}catch(e){}});window.__DANZKU_RENDER_TIME__=t;window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));})(" + safeTime + ");"
+        val shouldResume = if (resume) "a.play();" else ""
+        val script = "(function(t){try{document.getAnimations({subtree:true}).forEach(function(a){try{a.pause();a.currentTime=t*1000;" +
+            shouldResume + "}catch(e){}});window.__DANZKU_RENDER_TIME__=t;" +
+            "window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));}catch(e){}})(" + safeTime + ");"
         preview.evaluateJavascript(script, null)
+    }
+
+    override fun onPause() {
+        if (previewIsPlaying) pausePreview()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        previewHandler.removeCallbacksAndMessages(null)
+        try { if (::preview.isInitialized) preview.destroy() } catch (_: Throwable) {}
+        super.onDestroy()
     }
 
     private fun formatTime(milliseconds: Int): String {
@@ -1240,7 +1316,14 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun refreshPreview() {
         val html = editor.text.toString()
         if (html.isBlank()) return
+        pausePreviewAt(0)
         prefs.edit().putString("html", html).apply()
+        preview.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                seekPreviewAnimation(0.0, resume = false)
+                updateTimelinePosition(0)
+            }
+        }
         preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
     }
 
@@ -1440,6 +1523,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             isSingleLine = true
             setPadding(dp(12), 0, dp(12), 0)
             background = rounded(fieldColor, 12)
+            attachPresetWatcher(this)
         }
 
     private fun decimalField(hintText: String, initial: String): EditText =
@@ -1453,6 +1537,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             isSingleLine = true
             setPadding(dp(12), 0, dp(12), 0)
             background = rounded(fieldColor, 12)
+            attachPresetWatcher(this)
         }
 
     private fun card() = LinearLayout(this).apply {
