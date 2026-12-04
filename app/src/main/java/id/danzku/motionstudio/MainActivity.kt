@@ -166,9 +166,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }
         selectedResolution = projectSettings.resolution
         selectedRatio = projectSettings.aspectRatio
-        selectedVideoSpeed = if (projectSettings.playbackSpeed == projectSettings.playbackSpeed.toInt().toDouble()) {
-            projectSettings.playbackSpeed.toInt().toString() + "×"
-        } else projectSettings.playbackSpeed.toString() + "×"
+        selectedVideoSpeed = speedChoiceFor(projectSettings.playbackSpeed)
         selectedBackgroundMode = projectSettings.backgroundMode
         selectedBackgroundColor = projectSettings.backgroundColor
         buildUi()
@@ -654,6 +652,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         projectCard.addView(customSpeedRow)
         speedInput.addTextChangedListener(projectSettingsWatcher { saveProjectSettings() })
         content.addView(projectCard)
+        updateCustomRows()
+        updateBackgroundControls()
+        updatePreviewViewport()
         content.addView(space(11))
 
         val sourceCard = card()
@@ -1636,6 +1637,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         toast(name + " preset diterapkan")
     }
 
+    private fun speedChoiceFor(value: Double): String {
+        val candidates = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+        val match = candidates.firstOrNull { kotlin.math.abs(it - value) < 0.0001 }
+        return if (match == null) "Custom" else match.toString().removeSuffix(".0") + "×"
+    }
+
     private fun projectSettingsWatcher(action: () -> Unit) =
         object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -1721,7 +1728,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         selectedRatio = imported.aspectRatio
         selectedBackgroundMode = imported.backgroundMode
         selectedBackgroundColor = imported.backgroundColor
-        selectedVideoSpeed = imported.playbackSpeed.toString() + "×"
+        selectedVideoSpeed = speedChoiceFor(imported.playbackSpeed)
 
         if (::customWidth.isInitialized) customWidth.setText(imported.customWidth.toString())
         if (::customHeight.isInitialized) customHeight.setText(imported.customHeight.toString())
