@@ -1410,7 +1410,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun pausePreviewAt(positionMs: Int) {
         previewIsPlaying = false
         previewHandler.removeCallbacks(previewTicker)
-        val durationMs = if (::durationSpinner.isInitialized) getDurationSeconds() * 1000 else 10_000
+        val durationMs = if (::durationInput.isInitialized) getDurationSeconds() * 1000 else 10_000
         val safePosition = positionMs.coerceIn(0, durationMs)
         seekPreviewAnimation(safePosition / 1000.0, resume = false)
         previewStartPositionMs = safePosition
@@ -1435,7 +1435,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
     private fun updateTimelinePosition(positionMs: Int) {
         if (!::timeline.isInitialized || !::timelineLabel.isInitialized) return
-        val durationMs = if (::durationSpinner.isInitialized) getDurationSeconds() * 1000 else 10_000
+        val durationMs = if (::durationInput.isInitialized) getDurationSeconds() * 1000 else 10_000
         val safePosition = positionMs.coerceIn(0, durationMs)
         timeline.progress = (safePosition.toLong() * timeline.max / durationMs.coerceAtLeast(1)).toInt()
         timelineLabel.text = formatTime(safePosition) + " / " + formatTime(durationMs)
@@ -1871,8 +1871,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         return value
     }
 
-    private fun getDurationSeconds(): Int =
-        intArrayOf(5, 10, 15, 20, 30)[durationSpinner.selectedItemPosition.coerceIn(0, 4)]
+    private fun getDurationSeconds(): Int {
+        val value = if (::durationInput.isInitialized) {
+            durationInput.text.toString().toIntOrNull()
+        } else null
+        return (value ?: projectSettings.durationSeconds).coerceIn(1, 30)
+    }
 
     private fun getEncodePreset(): String = when (selectedRenderSpeed) {
         "Fast" -> "ultrafast"
@@ -1900,10 +1904,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     }
 
     private fun refreshPreview() {
-        val html = editor.text.toString()
-        if (html.isBlank()) return
+        val rawHtml = editor.text.toString()
+        if (rawHtml.isBlank()) return
         pausePreviewAt(0)
-        prefs.edit().putString("html", html).apply()
+        saveProjectSettings()
+        val html = injectProjectSettingsIntoHtml(rawHtml)
+        prefs.edit().putString("html", rawHtml).apply()
         preview.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 seekPreviewAnimation(0.0, resume = false)
@@ -1915,9 +1921,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
     private fun renderLocal() {
         if (renderInProgress) return
-        val html = editor.text.toString()
-        if (html.isBlank()) { toast("HTML masih kosong"); return }
+        val rawHtml = editor.text.toString()
+        if (rawHtml.isBlank()) { toast("HTML masih kosong"); return }
 
+        saveProjectSettings()
+        val html = injectProjectSettingsIntoHtml(rawHtml)
         val dimensions: Pair<Int, Int>
         val fps: Int
         val bitrate: Int
@@ -1937,9 +1945,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val outputFormat = selectedFormat
         val preset = getEncodePreset()
         val cpuThreads = getCpuThreads()
-        prefs.edit().putString("html", html).apply()
+        prefs.edit().putString("html", rawHtml).apply()
         preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
-        setRendering(true, "Menyiapkan render lokal…")
+        setRendering(true, if (selectedRenderEngine == "Software") "Menyiapkan CPU software encoder…" else "Preflight hardware encoder…")
 
         thread(name = "danzku-local-render") {
             try {
@@ -1954,7 +1962,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                     outputFormat = outputFormat,
                     playbackSpeed = playbackSpeed,
                     encodePreset = preset,
-                    cpuThreads = cpuThreads
+                    cpuThreads = cpuThreads,
+                    forceSoftware = selectedRenderEngine == "Software"
                 ) { percent, detail ->
                     runOnUiThread {
                         progress.progress = percent
@@ -2050,7 +2059,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             val uri = data?.data ?: return
             try {
                 contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8).use { reader ->
-                    editor.setText(reader?.readText() ?: "")
+                    val importedHtml = reader?.readText() ?: ""
+                    applyProjectSettingsFromHtml(importedHtml)
+                    editor.setText(importedHtml)
                     refreshPreview()
                 }
             } catch (t: Throwable) {
