@@ -214,10 +214,12 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 awaitFrameAfter = { serial, timeout -> activeEgl.awaitFrameAfter(serial, timeout) }
             )
             frameCapture = activeFrameCapture
+            // Ignore any blank/attach-time buffer emitted before the project HTML is loaded.
+            val surfaceSerialBeforeHtml = activeEgl.currentFrameSerial()
             activeFrameCapture.loadHtml(html)
-            check(activeEgl.awaitFrameAfter(0L, 10_000L)) {
-                "Timeout menunggu buffer awal GPU WebView · SurfaceTexture serial=" +
-                    activeEgl.currentFrameSerial()
+            check(activeEgl.awaitFrameAfter(surfaceSerialBeforeHtml, 10_000L)) {
+                "Timeout menunggu buffer HTML awal GPU WebView · expectedAfter=" +
+                    surfaceSerialBeforeHtml + " · latestSerial=" + activeEgl.currentFrameSerial()
             }
             onLog(
                 "Initial GPU SurfaceTexture buffer ready · serial=" +
