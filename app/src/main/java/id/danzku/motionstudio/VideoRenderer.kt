@@ -44,6 +44,12 @@ data class RenderResult(
 private class HardwareEncoderSetupException(cause: Throwable) :
     IllegalStateException("Hardware encoder gagal saat inisialisasi", cause)
 
+private class HardwareRenderFailureException(cause: Throwable) :
+    IllegalStateException(
+        "Hardware encoder gagal setelah render dimulai. Tidak dilakukan fallback otomatis agar frame yang sudah diproses tidak dibuang. Pilih Software di halaman Ekspor lalu render ulang.",
+        cause
+    )
+
 class VideoRenderer(private val context: Context, private val webView: WebView) {
     private val main = Handler(Looper.getMainLooper())
 
@@ -59,6 +65,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         playbackSpeed: Double,
         encodePreset: String,
         cpuThreads: Int = 0,
+        forceSoftware: Boolean = false,
         onProgress: (Int, String) -> Unit
     ): RenderResult {
         val mime = when (codec) {
@@ -70,6 +77,14 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         require(codec in listOf("H.264", "H.265", "VP9")) { "Codec tidak didukung" }
         require(playbackSpeed in 0.25..4.0) { "Kecepatan video harus 0,25×–4×" }
         require(encodePreset in listOf("ultrafast", "veryfast", "medium")) { "Preset render tidak valid" }
+
+        if (forceSoftware) {
+            onProgress(0, "Software encoder dipilih · tidak mencoba hardware")
+            return SoftwareFallbackRenderer(context, webView).render(
+                html, width, height, seconds, fps, codec, bitrate, outputFormat,
+                playbackSpeed, encodePreset, cpuThreads, "Software dipilih manual", onProgress
+            )
+        }
 
         if (outputFormat == "MP4" && codec != "VP9") {
             try {
@@ -177,7 +192,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             return RenderResult(output, encoder.info.name, encoder.hardware, width, height, fps, bitrate, "MP4", playbackSpeed)
         } catch (t: Throwable) {
             output.delete()
-            throw t
+            if (t is HardwareEncoderSetupException || t is HardwareRenderFailureException) throw t
+            throw HardwareRenderFailureException(t)
         } finally {
             try { egl?.release() } catch (_: Throwable) { }
             try { if (codecStarted) codec?.stop() } catch (_: Throwable) { }
