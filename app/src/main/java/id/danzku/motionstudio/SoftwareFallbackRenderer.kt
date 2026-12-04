@@ -41,6 +41,7 @@ class SoftwareFallbackRenderer(
         outputFormat: String,
         playbackSpeed: Double,
         encodePreset: String,
+        cpuThreads: Int,
         fallbackReason: String?,
         onProgress: (Int, String) -> Unit
     ): RenderResult {
@@ -105,9 +106,9 @@ class SoftwareFallbackRenderer(
 
             val args = buildArguments(
                 frameFolder, output, fps, totalFrames, selectedCodec,
-                bitrate, outputFormat, encodePreset
+                bitrate, outputFormat, encodePreset, cpuThreads
             )
-            onProgress(61, "Encoding " + encoderName(selectedCodec, encodePreset) + " di CPU")
+            onProgress(61, "Encoding " + encoderName(selectedCodec, encodePreset, cpuThreads) + " di CPU")
             executeEncode(args, totalFrames, onProgress)
 
             if (!output.exists() || output.length() < 1024L) {
@@ -116,7 +117,7 @@ class SoftwareFallbackRenderer(
 
             return RenderResult(
                 output,
-                encoderName(selectedCodec, encodePreset),
+                encoderName(selectedCodec, encodePreset, cpuThreads),
                 false,
                 width,
                 height,
@@ -144,7 +145,8 @@ class SoftwareFallbackRenderer(
         codec: String,
         bitrate: Int,
         outputFormat: String,
-        preset: String
+        preset: String,
+        cpuThreads: Int
     ): Array<String> {
         val mbps = bitrate / 1_000_000
         val args = mutableListOf(
@@ -156,7 +158,7 @@ class SoftwareFallbackRenderer(
             "-i", File(frameFolder, "frame_%06d.jpg").absolutePath,
             "-frames:v", totalFrames.toString(),
             "-an",
-            "-threads", "0"
+            "-threads", cpuThreads.coerceAtLeast(0).toString()
         )
 
         when (codec) {
@@ -243,10 +245,14 @@ class SoftwareFallbackRenderer(
         onProgress(100, "Software encode selesai")
     }
 
-    private fun encoderName(codec: String, preset: String): String = when (codec) {
-        "H.265" -> "libx265 CPU · " + preset
-        "VP9" -> "libvpx-vp9 CPU"
-        else -> "libx264 CPU · " + preset
+    private fun encoderName(codec: String, preset: String, cpuThreads: Int): String {
+        val threadLabel = if (cpuThreads <= 0) "auto threads" else cpuThreads.toString() + " threads"
+        val encoder = when (codec) {
+            "H.265" -> "libx265 CPU · " + preset
+            "VP9" -> "libvpx-vp9 CPU"
+            else -> "libx264 CPU · " + preset
+        }
+        return encoder + " · " + threadLabel
     }
 
     private fun waitForHtml(html: String) {
