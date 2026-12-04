@@ -196,6 +196,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         settings.addView(label("Resolution", 12, muted, true))
         sizeSpinner = spinner(arrayOf("720p", "1080p", "2K", "4K", "Custom"))
         settings.addView(sizeSpinner, LinearLayout.LayoutParams(-1, dp(46)))
+        settings.addView(space(8))
+        settings.addView(chips(arrayOf("720p", "1080p", "2K", "4K", "Custom")) { value ->
+            val index = when (value) { "720p" -> 0; "1080p" -> 1; "2K" -> 2; "4K" -> 3; else -> 4 }
+            sizeSpinner.setSelection(index)
+            updateCustomRows()
+        })
         customSizeRow = horizontal().apply {
             visibility = View.GONE
             addView(numberField("Width", "3840"), LinearLayout.LayoutParams(0, dp(44), 1f))
@@ -383,6 +389,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         return value
     }
 
+    private fun getDurationSeconds(): Int =
+        arrayOf(5, 10, 15, 20, 30)[durationSpinner.selectedItemPosition.coerceIn(0, 4)]
+
     private fun getBitrate(): Int {
         val mbps = bitrateInput.text.toString().toIntOrNull() ?: 0
         require(mbps in 1..100) { "Bitrate harus 1–100 Mbps" }
@@ -414,7 +423,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             toast(e.message ?: "Pengaturan tidak valid")
             return
         }
-        val seconds = (durationSpinner.selectedItemPosition + 1) * 5
+        val seconds = getDurationSeconds()
         val mime = selectedMime()
         prefs.edit().putString("html", html).apply()
         preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
