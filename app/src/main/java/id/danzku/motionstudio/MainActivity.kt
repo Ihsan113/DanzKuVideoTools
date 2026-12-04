@@ -651,6 +651,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         projectCard.addView(space(7))
         projectCard.addView(customSpeedRow)
         speedInput.addTextChangedListener(projectSettingsWatcher { saveProjectSettings() })
+        updateTimelineDuration()
         content.addView(projectCard)
         updateCustomRows()
         updateBackgroundControls()
@@ -1818,10 +1819,18 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     }
 
     private fun updateCustomRows() {
-        customSizeRow.visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
-        customRatioRow.visibility = if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
-        customFpsRow.visibility = if (selectedFps == "Custom") View.VISIBLE else View.GONE
-        customSpeedRow.visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
+        if (::customSizeRow.isInitialized) {
+            customSizeRow.visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
+        }
+        if (::customRatioRow.isInitialized) {
+            customRatioRow.visibility = if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
+        }
+        if (::customFpsRow.isInitialized) {
+            customFpsRow.visibility = if (selectedFps == "Custom") View.VISIBLE else View.GONE
+        }
+        if (::customSpeedRow.isInitialized) {
+            customSpeedRow.visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
+        }
     }
 
     private fun resolveSize(): Pair<Int, Int> {
