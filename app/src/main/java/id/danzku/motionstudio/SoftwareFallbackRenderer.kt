@@ -188,7 +188,7 @@ class SoftwareFallbackRenderer(
                     val percent = (completedFrames * 60f / totalFrames).toInt()
                     onProgress(
                         percent,
-                        (gpuCaptureActive ? "GPU menyiapkan frame " : "Menyiapkan frame CPU ") +
+                        (if (gpuCaptureActive) "GPU menyiapkan frame " else "Menyiapkan frame CPU ") +
                             completedFrames + "/" + totalFrames +
                             " · capture " + String.format(Locale.US, "%.0f", capture.totalMs) +
                             " ms + JPEG " + String.format(Locale.US, "%.0f", jpegWriteMs) + " ms"
