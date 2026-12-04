@@ -584,7 +584,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             setHintTextColor(muted)
             textSize = 13f
             inputType = InputType.TYPE_CLASS_NUMBER
-            singleLine = true
+            isSingleLine = true
             setPadding(dp(12), 0, dp(12), 0)
             background = rounded(fieldColor, 12)
         }
