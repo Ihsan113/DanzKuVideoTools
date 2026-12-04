@@ -392,9 +392,9 @@ internal class WebViewImageReaderCapture(
                     // ImageReader needs a newly submitted buffer after this serial.
                     imageLock.withLock { frame.serialAtVisualReady = imageSerial }
                     try {
-                        view.invalidate()
+                        // Schedule exactly one next-vsync draw; invalidating both
+                        // the child and decor can produce redundant Surface frames.
                         view.postInvalidateOnAnimation()
-                        presentation?.window?.decorView?.invalidate()
                     } catch (invalidateError: Throwable) {
                         finish(
                             frame,
