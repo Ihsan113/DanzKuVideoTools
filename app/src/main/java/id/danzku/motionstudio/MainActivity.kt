@@ -75,6 +75,9 @@ class MainActivity : Activity() {
     private lateinit var timeline: android.widget.SeekBar
     private lateinit var timelineLabel: TextView
     private lateinit var previewPlayPauseButton: Button
+    private lateinit var promptIdeaInput: EditText
+    private lateinit var promptOutputInput: EditText
+    private var selectedPromptTemplate = "Motion graphics modern"
     private val previewHandler = Handler(Looper.getMainLooper())
     private var previewIsPlaying = false
     private var previewWasPlayingBeforeScrub = false
@@ -180,6 +183,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         val home = buildHomePage()
         val editorPage = buildEditorPage()
+        val promptPage = buildPromptPage()
         val exportPage = buildExportPage()
         val projectsPage = buildProjectsPage()
         val settingsPage = buildSettingsPage()
@@ -187,6 +191,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         listOf(
             "home" to home,
             "editor" to editorPage,
+            "prompt" to promptPage,
             "export" to exportPage,
             "projects" to projectsPage,
             "settings" to settingsPage
@@ -197,16 +202,22 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }
 
         bottomNavigation = horizontal().apply {
-            setPadding(dp(7), dp(7), dp(7), dp(8))
-            background = rounded(Color.rgb(11, 20, 34), 20)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(11, 20, 34))
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.rgb(28, 43, 61))
+            }
             elevation = dp(8).toFloat()
+            gravity = Gravity.CENTER
+            weightSum = 5f
         }
-        root.addView(bottomNavigation, LinearLayout.LayoutParams(-1, dp(67)))
-        addNavItem("home", R.drawable.ic_house, "Beranda")
+        root.addView(bottomNavigation, LinearLayout.LayoutParams(-1, dp(72)))
+        addNavItem("home", R.drawable.ic_house, "Home")
         addNavItem("editor", R.drawable.ic_code, "Editor")
+        addNavItem("prompt", R.drawable.ic_sparkles, "Prompt")
         addNavItem("export", R.drawable.ic_clapperboard, "Ekspor")
         addNavItem("projects", R.drawable.ic_folder_open, "Proyek")
-        addNavItem("settings", R.drawable.ic_settings, "Setelan")
 
         setContentView(root)
         navigateTo("home")
@@ -273,8 +284,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }, LinearLayout.LayoutParams(0, dp(96), 1f))
         content.addView(quickGrid2)
         content.addView(space(9))
-        content.addView(actionTile(R.drawable.ic_sparkles, "Prompt AI responsif", "Template desain semua rasio dan resolusi") {
-            showPromptTemplateDialog()
+        content.addView(actionTile(R.drawable.ic_sparkles, "Prompt AI responsif", "Tulis, sesuaikan, lalu salin prompt") {
+            navigateTo("prompt")
         }, LinearLayout.LayoutParams(-1, dp(88)))
         content.addView(space(18))
 
@@ -317,10 +328,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val previewCard = card()
         val previewHeader = horizontal()
         previewHeader.addView(label("Live preview", 15, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        val promptButton = smallTextButton("Prompt AI")
-        promptButton.setOnClickListener { showPromptTemplateDialog() }
-        previewHeader.addView(promptButton)
-        previewHeader.addView(spaceWidth(6))
+        val previewMode = label("LIVE CANVAS", 9, cyan, true)
+        previewMode.gravity = Gravity.CENTER_VERTICAL
+        previewHeader.addView(previewMode)
+        previewHeader.addView(spaceWidth(8))
         val refresh = smallTextButton("Refresh")
         refresh.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
         previewHeader.addView(refresh)
