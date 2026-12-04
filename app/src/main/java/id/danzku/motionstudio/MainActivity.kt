@@ -2768,17 +2768,30 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     @Deprecated("Legacy result callback for Android compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 4102 && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            try {
-                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8).use { reader ->
-                    val importedHtml = reader?.readText() ?: ""
-                    applyProjectSettingsFromHtml(importedHtml)
-                    editor.setText(importedHtml)
-                    refreshPreview()
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            4102 -> {
+                try {
+                    contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8).use { reader ->
+                        val importedHtml = reader?.readText() ?: ""
+                        applyProjectSettingsFromHtml(importedHtml)
+                        editor.setText(importedHtml)
+                        refreshPreview()
+                    }
+                } catch (t: Throwable) {
+                    toast("Gagal membuka HTML: " + t.message)
                 }
-            } catch (t: Throwable) {
-                toast("Gagal membuka HTML: " + t.message)
+            }
+            4103 -> {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { output ->
+                        output.write(pendingRenderLog.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Tidak bisa membuka file tujuan")
+                    toast("Log debug berhasil disimpan")
+                } catch (error: Throwable) {
+                    toast("Gagal menyimpan log: " + (error.message ?: "unknown"))
+                }
             }
         }
     }
@@ -3100,24 +3113,9 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
             putExtra(Intent.EXTRA_TITLE, "DanzKu-Render-Log-" + System.currentTimeMillis() + ".txt")
         }
         try {
-            startActivityForResult(intent, 4102)
+            startActivityForResult(intent, 4103)
         } catch (error: Throwable) {
             toast("Tidak bisa membuka penyimpanan file: " + (error.message ?: "unknown"))
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 4102 || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        try {
-            contentResolver.openOutputStream(uri)?.use { output ->
-                output.write(pendingRenderLog.toByteArray(Charsets.UTF_8))
-            } ?: throw IllegalStateException("Tidak bisa membuka file tujuan")
-            toast("Log debug berhasil disimpan")
-        } catch (error: Throwable) {
-            toast("Gagal menyimpan log: " + (error.message ?: "unknown"))
         }
     }
 }
