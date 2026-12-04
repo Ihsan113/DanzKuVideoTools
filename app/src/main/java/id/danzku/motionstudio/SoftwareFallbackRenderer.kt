@@ -8,6 +8,7 @@ import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegSession
 import com.arthenica.ffmpegkit.ReturnCode
 import java.io.File
+import java.io.BufferedOutputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -94,20 +95,55 @@ class SoftwareFallbackRenderer(
 
             onLog("Frame capture started · temp=" + frameFolder.absolutePath)
             onProgress(0, "Software fallback · menyiapkan frame " + width + "×" + height)
+            var captureTotalMs = 0.0
+            var captureMaxMs = 0.0
+            var jsApplyTotalMs = 0.0
+            var visualCommitTotalMs = 0.0
+            var bitmapDrawTotalMs = 0.0
+            var jpegWriteTotalMs = 0.0
+            var jpegWriteMaxMs = 0.0
             for (index in 0 until totalFrames) {
                 val animationTime = index.toDouble() / fps * playbackSpeed
-                frameCapture.captureFrame(animationTime, bitmap)
-                if (index == 0) onLog("First HTML frame captured · t=" + animationTime + "s")
+                val capture = frameCapture.captureFrame(animationTime, bitmap)
+                captureTotalMs += capture.totalMs
+                captureMaxMs = maxOf(captureMaxMs, capture.totalMs)
+                jsApplyTotalMs += capture.jsApplyMs
+                visualCommitTotalMs += capture.visualCommitMs
+                bitmapDrawTotalMs += capture.bitmapDrawMs
+                if (index == 0) onLog("First HTML frame captured · t=" + animationTime + "s · " + String.format(Locale.US, "%.2f", capture.totalMs) + " ms")
+
                 val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ".jpg"
                 val frameFile = File(frameFolder, name)
-                FileOutputStream(frameFile).use { stream ->
+                val jpegStartedNs = System.nanoTime()
+                BufferedOutputStream(FileOutputStream(frameFile), 1024 * 1024).use { stream ->
                     if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)) {
                         throw IllegalStateException("Gagal menyimpan frame " + (index + 1))
                     }
                 }
-                if (index % maxOf(1, fps / 2) == 0 || index == totalFrames - 1) {
-                    val percent = ((index + 1) * 60f / totalFrames).toInt()
-                    onProgress(percent, "Menyiapkan frame CPU " + (index + 1) + "/" + totalFrames)
+                val jpegWriteMs = (System.nanoTime() - jpegStartedNs) / 1_000_000.0
+                jpegWriteTotalMs += jpegWriteMs
+                jpegWriteMaxMs = maxOf(jpegWriteMaxMs, jpegWriteMs)
+
+                val completedFrames = index + 1
+                if (index % maxOf(1, fps) == 0 || index == totalFrames - 1) {
+                    val count = completedFrames.toDouble()
+                    onLog(
+                        "Software frame prep [" + completedFrames + "/" + totalFrames + "] avg " +
+                            "capture=" + String.format(Locale.US, "%.2f", captureTotalMs / count) + " ms " +
+                            "(JS=" + String.format(Locale.US, "%.2f", jsApplyTotalMs / count) + ", " +
+                            "visual=" + String.format(Locale.US, "%.2f", visualCommitTotalMs / count) + ", " +
+                            "bitmap=" + String.format(Locale.US, "%.2f", bitmapDrawTotalMs / count) + ") · " +
+                            "JPEG+disk=" + String.format(Locale.US, "%.2f", jpegWriteTotalMs / count) + " ms · " +
+                            "capture max=" + String.format(Locale.US, "%.2f", captureMaxMs) + " ms · " +
+                            "JPEG max=" + String.format(Locale.US, "%.2f", jpegWriteMaxMs) + " ms"
+                    )
+                    val percent = (completedFrames * 60f / totalFrames).toInt()
+                    onProgress(
+                        percent,
+                        "Menyiapkan frame " + completedFrames + "/" + totalFrames +
+                            " · capture " + String.format(Locale.US, "%.0f", capture.totalMs) +
+                            " ms + JPEG " + String.format(Locale.US, "%.0f", jpegWriteMs) + " ms"
+                    )
                 }
             }
 
@@ -170,6 +206,7 @@ class SoftwareFallbackRenderer(
             "-start_number", "1",
             "-i", File(frameFolder, "frame_%06d.jpg").absolutePath,
             "-frames:v", totalFrames.toString(),
+            "-fps_mode", "cfr",
             "-an",
             "-threads", cpuThreads.coerceAtLeast(0).toString()
         )
