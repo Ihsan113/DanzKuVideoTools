@@ -938,17 +938,30 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(3), dp(5), dp(3), dp(3))
-            background = rounded(Color.TRANSPARENT, 14)
+            setPadding(dp(2), dp(5), dp(2), dp(4))
+            minimumWidth = 0
+            background = rounded(Color.TRANSPARENT, 15)
             isClickable = true
             isFocusable = true
             contentDescription = title
             setOnClickListener { navigateTo(key) }
         }
-        item.addView(iconView(iconRes, 21, textSecondary))
-        item.addView(space(2))
-        item.addView(label(title, 9, textSecondary, true))
-        bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
+        val navIcon = iconView(iconRes, 21, textSecondary)
+        item.addView(navIcon, LinearLayout.LayoutParams(dp(21), dp(21)).apply {
+            gravity = Gravity.CENTER
+        })
+        item.addView(View(this), LinearLayout.LayoutParams(1, dp(4)))
+        val navLabel = label(title, 9, textSecondary, true).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            maxLines = 1
+            isSingleLine = true
+            includeFontPadding = false
+        }
+        item.addView(navLabel, LinearLayout.LayoutParams(-1, -2))
+        bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -1, 1f).apply {
+            gravity = Gravity.CENTER
+        })
         navItems[key] = item
     }
 
@@ -1627,69 +1640,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }
     }
 
-    private fun showPromptTemplateDialog() {
-        val templates = arrayOf(
-            "Motion graphics modern",
-            "Logo intro / reveal",
-            "Kinetic typography",
-            "Looping background",
-            "Product showcase",
-            "Social media vertical"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Prompt AI · pilih template")
-            .setMessage("Pilih gaya animasi. Prompt akan disesuaikan dengan pengaturan output yang sedang dipilih, sekaligus diberi aturan agar tetap responsif di rasio lain.")
-            .setItems(templates) { _, index ->
-                showPromptTemplatePreview(templates[index])
-            }
-            .setNegativeButton("Tutup", null)
-            .show()
-    }
-
-    private fun showPromptTemplatePreview(templateName: String) {
-        val prompt = buildResponsivePrompt(templateName)
-        val wrapper = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(8), dp(18), 0)
-        }
-        wrapper.addView(label("PROMPT TEMPLATE · " + templateName.uppercase(), 10, cyan, true))
-        wrapper.addView(space(7))
-        wrapper.addView(label(
-            "Prompt ini disalin ke clipboard. Tempelkan ke ChatGPT, Gemini, Claude, atau AI coding pilihanmu.",
-            11, textSecondary, false
-        ))
-        wrapper.addView(space(10))
-        val promptText = TextView(this).apply {
-            text = prompt
-            setTextColor(textPrimary)
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = rounded(fieldColor, 13)
-            setTextIsSelectable(true)
-        }
-        val scroll = ScrollView(this).apply {
-            isFillViewport = false
-            addView(promptText)
-        }
-        wrapper.addView(scroll, LinearLayout.LayoutParams(-1, dp(300)))
-
-        AlertDialog.Builder(this)
-            .setTitle("Prompt siap pakai")
-            .setView(wrapper)
-            .setPositiveButton("Salin prompt") { _, _ ->
-                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("DanzKu responsive animation prompt", prompt))
-                toast("Prompt berhasil disalin")
-            }
-            .setNeutralButton("Template lain") { _, _ ->
-                showPromptTemplateDialog()
-            }
-            .setNegativeButton("Tutup", null)
-            .show()
-    }
-
-    private fun buildResponsivePrompt(templateName: String): String {
+    private fun buildResponsivePrompt(templateName: String, customIdea: String = ""): String {
         val selectedTarget = try {
             val size = resolveSize()
             size.first.toString() + "×" + size.second + " px"
@@ -1717,6 +1668,9 @@ You are a senior motion designer and responsive HTML animation engineer.
 
 TASK
 $brief
+
+USER'S ADDITIONAL IDEA
+${if (customIdea.isBlank()) "No additional custom idea supplied." else customIdea}
 
 CURRENT EXPORT TARGET
 - Current resolution: $selectedTarget
