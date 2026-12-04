@@ -130,27 +130,20 @@ internal class WebViewSurfaceCapture(
                     setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                     setDimAmount(0f)
                     clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    decorView.setBackgroundColor(Color.TRANSPARENT)
                 }
-                exportPresentation.show()
-                exportPresentation.window?.setLayout(width, height)
-                exportPresentation.window?.decorView?.setBackgroundColor(Color.TRANSPARENT)
 
-                val windowFlags = exportPresentation.window?.attributes?.flags ?: 0
-                val hardwareFlagEnabled =
-                    (windowFlags and WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0
-                if (!exportWebView.isHardwareAccelerated) {
-                    throw IllegalStateException(
-                        "WebView ekspor tidak memperoleh hardware acceleration" +
-                            " · windowFlag=$hardwareFlagEnabled" +
-                            " · attached=${exportWebView.isAttachedToWindow}" +
-                            " · display=${display.display.name}"
-                    )
-                }
-                exportWebView.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+                // show() is not a guarantee that the secondary-display view tree
+                // is already attached. Wait for Android's real attach/layout callbacks
+                // before querying isHardwareAccelerated().
+                PresentationWebViewLifecycle.showAndAwaitHardwareAcceleration(
+                    presentation = exportPresentation,
+                    webView = exportWebView,
+                    width = width,
+                    height = height,
+                    operation = "GPU WebView export",
+                    displayName = display.display.name
                 )
-                exportWebView.layout(0, 0, width, height)
             }
         } catch (error: Throwable) {
             release()
