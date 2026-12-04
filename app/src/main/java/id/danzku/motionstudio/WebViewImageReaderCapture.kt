@@ -71,7 +71,7 @@ internal class WebViewImageReaderCapture(
         val error: AtomicReference<Throwable?> = AtomicReference(null),
         var jsReadyNs: Long = 0L,
         var visualReadyNs: Long = 0L,
-        var serialAtVisualReady: Long = -1L
+        var serialBeforeRequest: Long = -1L
     )
 
     private val bridge = RenderBridge { id, error ->
@@ -223,6 +223,9 @@ internal class WebViewImageReaderCapture(
                 if (pending.get() === frame) {
                     try {
                         val view = webView ?: throw IllegalStateException("GPU WebView sudah dilepas")
+                        // Snapshot before mutating the page: the matching ImageReader buffer
+                        // can arrive before visual-state completion and must not be skipped.
+                        imageLock.withLock { frame.serialBeforeRequest = imageSerial }
                         view.evaluateJavascript(script, null)
                     } catch (error: Throwable) {
                         finish(frame, IllegalStateException("Gagal mengatur waktu animasi GPU software", error))
@@ -233,10 +236,10 @@ internal class WebViewImageReaderCapture(
                 throw IllegalStateException("Timeout menunggu visual state GPU software pada " + timeSeconds + "s")
             }
             frame.error.get()?.let { throw it }
-            if (frame.serialAtVisualReady < 0L) throw IllegalStateException("Serial ImageReader tidak tersedia")
+            if (frame.serialBeforeRequest < 0L) throw IllegalStateException("Serial ImageReader sebelum render tidak tersedia")
 
             val waitStart = System.nanoTime()
-            val image = awaitImageAfter(frame.serialAtVisualReady, timeoutSeconds)
+            val image = awaitImageAfter(frame.serialBeforeRequest, timeoutSeconds)
             val imageWaitMs = (System.nanoTime() - waitStart) / 1_000_000.0
             val copyStart = System.nanoTime()
             try { copyImageToBitmap(image, bitmap) } finally { image.close() }
@@ -387,20 +390,22 @@ internal class WebViewImageReaderCapture(
                     if (pending.get() !== frame) return
                     frame.visualReadyNs = System.nanoTime()
 
-                    // Queue an actual View draw after the visual-state barrier.
-                    // The callback only guarantees readiness for the next draw; the
-                    // ImageReader needs a newly submitted buffer after this serial.
-                    imageLock.withLock { frame.serialAtVisualReady = imageSerial }
-                    try {
-                        // Schedule exactly one next-vsync draw; invalidating both
-                        // the child and decor can produce redundant Surface frames.
-                        view.postInvalidateOnAnimation()
-                    } catch (invalidateError: Throwable) {
-                        finish(
-                            frame,
-                            IllegalStateException("Gagal menjadwalkan redraw GPU ImageReader", invalidateError)
-                        )
-                        return
+                    // The requested image may already be queued when Chromium reports
+                    // visual-state completion. Invalidate only if the ImageReader serial
+                    // has not advanced since JavaScript was applied.
+                    val imageAdvanced = imageLock.withLock {
+                        imageSerial > frame.serialBeforeRequest
+                    }
+                    if (!imageAdvanced) {
+                        try {
+                            view.postInvalidateOnAnimation()
+                        } catch (invalidateError: Throwable) {
+                            finish(
+                                frame,
+                                IllegalStateException("Gagal menjadwalkan redraw GPU ImageReader", invalidateError)
+                            )
+                            return
+                        }
                     }
                     frame.visualLatch.countDown()
                 }
