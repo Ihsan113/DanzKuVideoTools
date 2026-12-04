@@ -2,11 +2,14 @@
 
 A local-first Android HTML/CSS/JavaScript-to-video studio. No account, activation, token, cloud renderer or license server is used.
 
-## Version 0.6.0
+## Version 0.7.0
 - Dark iOS-inspired Studio dashboard with Home, Editor, Export, Projects and Settings navigation.
 - Consistent Lucide outline icons converted from upstream SVG to Android VectorDrawable resources.
-- Choice controls use a responsive three-column grid; no horizontally clipped option chips.
-- Editor screen with live WebView preview, source editor, HTML import, refresh and CSS animation timeline scrubbing.
+- Responsive three-column selection controls and live preset highlighting. Fast/Balanced/Quality is highlighted only while its settings actually match.
+- Editor screen with live WebView preview, source editor, HTML import, refresh and a working preview Play/Pause/Stop control.
+- Timeline scrub updates the HTML animation frame while dragging; the time indicator follows playback and the selected preview duration.
+- Prompt AI templates for motion graphics, logo reveal, kinetic typography, looping backgrounds, product showcase, and vertical social content.
+- The prompt builder adds responsive layout rules for 720p through 4K and for landscape, portrait, square, 4:5, 21:9 and custom ratios. It copies the generated prompt to the clipboard for use in the AI assistant of the user's choice; it does not call an AI API itself.
 - MP4, MOV and WebM output choices.
 - 720p, 1080p, 2K, 4K and custom dimensions.
 - 16:9, 9:16, 1:1, 4:5, 21:9 and custom aspect ratio.
@@ -15,6 +18,16 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. No account, activatio
 - Fast, Balanced and Quality encoder presets.
 - CPU software fallback thread modes: Auto, 4, 6 or Max logical cores.
 - Local project history for rendered outputs.
+
+## Prompt AI templates
+The Prompt AI feature creates a copy-ready instruction prompt for an external AI assistant. It asks the AI to generate a self-contained HTML document with:
+- Fluid viewport-based layout instead of fixed 1920×1080 geometry.
+- 5% safe margins and aspect-aware recomposition.
+- Responsive typography with `clamp()`.
+- SVG `viewBox` / `preserveAspectRatio` and high-DPI canvas resizing.
+- Deterministic animation driven by `renderAt(timeSeconds)`, `danzku:frame`, and `window.__DANZKU_RENDER_TIME__`.
+
+This helps reduce clipping and awkward scaling at different output dimensions; each generated design still needs visual review in the app preview.
 
 ## Icon attribution
 The app uses the open-source Lucide icon set (ISC License). The upstream license is included at [THIRD_PARTY_NOTICES/LUCIDE-LICENSE.txt](THIRD_PARTY_NOTICES/LUCIDE-LICENSE.txt). Upstream source: https://github.com/lucide-icons/lucide
@@ -59,6 +72,6 @@ GitHub Actions is used only to compile and publish a debug APK artifact. Video r
 - The current build targets arm64-v8a.
 - Runtime export on POCO M5 must be tested on-device. A successful CI build proves compilation, not that 4K hardware encoding or 4K CPU fallback will complete on a particular phone.
 - Software fallback stores temporary JPEG frames. Keep sufficient free storage, particularly for 4K and longer durations.
-- CSS Web Animations are time-seeked. JavaScript animations should use the `danzku:frame` event or `window.__DANZKU_RENDER_TIME__` for deterministic frame capture.
+- CSS Web Animations can be paused and seeked. For frame-deterministic JavaScript animation, use `renderAt(timeSeconds)`, listen to the `danzku:frame` event, and read `window.__DANZKU_RENDER_TIME__`.
 - Exported video currently contains a video track only; audio mixing is not implemented yet.
 - Export history records files created by the app. Clearing history removes only entries, not the videos themselves.
