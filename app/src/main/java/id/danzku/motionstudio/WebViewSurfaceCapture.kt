@@ -204,9 +204,31 @@ internal class WebViewSurfaceCapture(
                     animation.currentTime = t * 1000;
                   });
                 }
-                window.dispatchEvent(new CustomEvent('danzku:frame', {
-                  detail: {time: t}
-                }));
+                var originalRenderAt = typeof window.renderAt === 'function' ? window.renderAt : null;
+                var renderAtCalled = false;
+                var renderAtError = null;
+                if (originalRenderAt) {
+                  window.renderAt = function(frameTime) {
+                    renderAtCalled = true;
+                    try {
+                      return originalRenderAt.call(window, frameTime);
+                    } catch (renderError) {
+                      renderAtError = renderError;
+                      throw renderError;
+                    }
+                  };
+                }
+                try {
+                  window.dispatchEvent(new CustomEvent('danzku:frame', {
+                    detail: {time: t}
+                  }));
+                  if (originalRenderAt && !renderAtCalled) {
+                    originalRenderAt.call(window, t);
+                  }
+                  if (renderAtError) throw renderAtError;
+                } finally {
+                  if (originalRenderAt) window.renderAt = originalRenderAt;
+                }
                 window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, null);
               } catch (error) {
                 var message = error && (error.stack || error.message) ? (error.stack || error.message) : String(error);
