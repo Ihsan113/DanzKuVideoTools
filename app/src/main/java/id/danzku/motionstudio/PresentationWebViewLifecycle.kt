@@ -136,15 +136,21 @@ internal object PresentationWebViewLifecycle {
         webView: WebView,
         displayName: String
     ): String {
-        val flags = presentation.window?.attributes?.flags ?: 0
-        val hardwareFlagEnabled =
-            (flags and WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0
-        return "windowFlag=$hardwareFlagEnabled" +
-            " · attached=${webView.isAttachedToWindow}" +
-            " · accelerated=${webView.isHardwareAccelerated}" +
-            " · layout=${webView.width}x${webView.height}" +
-            " · showing=${presentation.isShowing}" +
-            " · display=$displayName"
+        val result = AtomicReference<String?>(null)
+        runOnMainBlocking("Membaca status $displayName") {
+            val flags = presentation.window?.attributes?.flags ?: 0
+            val hardwareFlagEnabled =
+                (flags and WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0
+            result.set(
+                "windowFlag=$hardwareFlagEnabled" +
+                    " · attached=${webView.isAttachedToWindow}" +
+                    " · accelerated=${webView.isHardwareAccelerated}" +
+                    " · layout=${webView.width}x${webView.height}" +
+                    " · showing=${presentation.isShowing}" +
+                    " · display=$displayName"
+            )
+        }
+        return result.get() ?: "status WebView tidak tersedia · display=$displayName"
     }
 
     private fun runOnMainBlocking(operation: String, action: () -> Unit) {
