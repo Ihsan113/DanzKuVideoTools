@@ -114,6 +114,7 @@ class SoftwareFallbackRenderer(
             if (!output.exists() || output.length() < 1024L) {
                 throw IllegalStateException("FFmpeg tidak menghasilkan video yang valid")
             }
+            onProgress(100, "Render software selesai · file video terverifikasi")
 
             return RenderResult(
                 output,
@@ -242,7 +243,7 @@ class SoftwareFallbackRenderer(
                 "Software encoder gagal (return code " + finished.returnCode + "). " + detail.take(420)
             )
         }
-        onProgress(100, "Software encode selesai")
+        onProgress(99, "Encoding selesai · memverifikasi file output")
     }
 
     private fun encoderName(codec: String, preset: String, cpuThreads: Int): String {
