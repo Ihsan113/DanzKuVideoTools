@@ -63,7 +63,6 @@ class MainActivity : Activity() {
     private lateinit var fpsInput: EditText
     private lateinit var bitrateInput: EditText
     private lateinit var speedInput: EditText
-    private lateinit var durationInput: EditText
     private lateinit var durationSeek: android.widget.SeekBar
     private lateinit var durationValueLabel: TextView
     private lateinit var backgroundHexInput: EditText
@@ -71,7 +70,14 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
+    private lateinit var renderPercentLabel: TextView
+    private lateinit var renderLogView: TextView
+    private lateinit var renderLogScroll: ScrollView
     private lateinit var renderButton: Button
+    private val renderLogBuffer = StringBuilder()
+    private var pendingRenderLog = ""
+    private var renderStartedAtMs = 0L
+    private var syncingProjectControls = false
 
     private val groupButtons = mutableMapOf<String, MutableList<Pair<String, Button>>>()
     private val groupSelections = mutableMapOf<String, String>()
@@ -90,7 +96,6 @@ class MainActivity : Activity() {
     private lateinit var promptRatioDenominatorInput: EditText
     private lateinit var promptBackgroundHexInput: EditText
     private lateinit var promptBackgroundPreview: View
-    private lateinit var promptDurationInput: EditText
     private lateinit var promptDurationSeek: android.widget.SeekBar
     private lateinit var promptDurationLabel: TextView
     private lateinit var promptSpeedInput: EditText
@@ -116,6 +121,7 @@ class MainActivity : Activity() {
             val elapsed = (SystemClock.elapsedRealtime() - previewStartRealtimeMs).toInt()
             val position = (previewStartPositionMs + elapsed).coerceAtMost(durationMs)
             updateTimelinePosition(position)
+            dispatchPreviewFrame(position / 1000.0)
             if (position >= durationMs) {
                 pausePreviewAt(position)
             } else {
@@ -629,10 +635,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
                         val seconds = progress + 1
-                        if (durationInput.text.toString() != seconds.toString()) durationInput.setText(seconds.toString())
                         durationValueLabel.text = seconds.toString() + " detik"
-                        updateTimelineDuration()
                         saveProjectSettings()
+                        updateTimelineDuration()
                     }
                 }
                 override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
@@ -640,17 +645,6 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             })
         }
         projectCard.addView(durationSeek)
-        durationInput = numberField("1–30 detik", projectSettings.durationSeconds.toString())
-        projectCard.addView(durationInput, LinearLayout.LayoutParams(-1, dp(42)))
-        durationInput.addTextChangedListener(projectSettingsWatcher {
-            val seconds = durationInput.text.toString().toIntOrNull()
-            if (seconds != null && seconds in 1..30) {
-                durationSeek.progress = seconds - 1
-                durationValueLabel.text = seconds.toString() + " detik"
-                updateTimelineDuration()
-                saveProjectSettings()
-            }
-        })
 
         projectCard.addView(space(14))
         projectCard.addView(label("Kecepatan animasi", 11, textSecondary, true))
@@ -1036,14 +1030,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
                     val seconds = progress + 1
-                    if (promptDurationInput.text.toString() != seconds.toString()) promptDurationInput.setText(seconds.toString())
                     promptDurationLabel.text = "$seconds detik"
-                    if (::durationInput.isInitialized && durationInput.text.toString() != seconds.toString()) {
-                        durationInput.setText(seconds.toString())
-                    }
                     if (::durationSeek.isInitialized) durationSeek.progress = seconds - 1
-                    updateTimelineDuration()
                     saveProjectSettings()
+                    updateTimelineDuration()
                     refreshPromptOutput()
                 }
                 override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
@@ -1051,22 +1041,6 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             })
         }
         canvasCard.addView(promptDurationSeek)
-        promptDurationInput = numberField("1–30 detik", projectSettings.durationSeconds.toString())
-        canvasCard.addView(promptDurationInput, LinearLayout.LayoutParams(-1, dp(42)))
-        promptDurationInput.addTextChangedListener(projectSettingsWatcher {
-            val seconds = promptDurationInput.text.toString().toIntOrNull()
-            if (seconds != null && seconds in 1..30) {
-                promptDurationSeek.progress = seconds - 1
-                promptDurationLabel.text = "$seconds detik"
-                if (::durationInput.isInitialized && durationInput.text.toString() != seconds.toString()) {
-                    durationInput.setText(seconds.toString())
-                }
-                if (::durationSeek.isInitialized) durationSeek.progress = seconds - 1
-                updateTimelineDuration()
-                saveProjectSettings()
-                refreshPromptOutput()
-            }
-        })
 
         canvasCard.addView(space(13))
         canvasCard.addView(label("Kecepatan animasi", 11, textSecondary, true))
@@ -1218,7 +1192,6 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         promptCustomSizeRow.visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
         promptCustomRatioRow.visibility =
             if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
-        promptDurationInput.setText(projectSettings.durationSeconds.toString())
         promptDurationSeek.progress = projectSettings.durationSeconds - 1
         promptDurationLabel.text = projectSettings.durationSeconds.toString() + " detik"
         promptSpeedInput.setText(projectSettings.playbackSpeed.toString())
@@ -1434,7 +1407,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(space(9))
 
         val statusCard = card()
-        statusCard.addView(sectionTitle("Status render", "LOCAL"))
+        val statusHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        statusHeader.addView(sectionTitle("Status render", "LOCAL"), LinearLayout.LayoutParams(0, -2, 1f))
+        renderPercentLabel = label("0%", 15, cyan, true)
+        statusHeader.addView(renderPercentLabel)
+        statusCard.addView(statusHeader)
         status = label("Siap · Pengaturan kanvas mengikuti Editor.", 12, textPrimary, false)
         statusCard.addView(status)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -1442,10 +1419,38 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             progress = 0
             progressTintList = ColorStateList.valueOf(cyan)
             progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(36, 55, 75))
-            visibility = View.GONE
         }
         statusCard.addView(space(9))
-        statusCard.addView(progress, LinearLayout.LayoutParams(-1, dp(5)))
+        statusCard.addView(progress, LinearLayout.LayoutParams(-1, dp(7)))
+        statusCard.addView(space(12))
+        val logHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        logHeader.addView(label("Log debug render", 12, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        logHeader.addView(label("TERSIMPAN DI SESI INI", 9, textSecondary, true))
+        statusCard.addView(logHeader)
+        renderLogView = TextView(this).apply {
+            setTextColor(Color.rgb(184, 205, 224))
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            text = "Belum ada proses render."
+        }
+        renderLogScroll = ScrollView(this).apply {
+            isFillViewport = true
+            background = rounded(Color.rgb(5, 13, 25), 12)
+            addView(renderLogView, ScrollView.LayoutParams(-1, -2))
+        }
+        statusCard.addView(space(7))
+        statusCard.addView(renderLogScroll, LinearLayout.LayoutParams(-1, dp(142)))
+        val logActions = horizontal()
+        logActions.addView(button("Salin log", false).apply {
+            setOnClickListener { copyRenderLog() }
+        }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        logActions.addView(spaceWidth(8))
+        logActions.addView(button("Simpan log .txt", true).apply {
+            setOnClickListener { saveRenderLog() }
+        }, LinearLayout.LayoutParams(0, dp(40), 1f))
+        statusCard.addView(space(8))
+        statusCard.addView(logActions)
         content.addView(statusCard)
         content.addView(space(12))
         return page.first
@@ -1851,21 +1856,20 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewIsPlaying = true
         seekPreviewAnimation(previewStartPositionMs / 1000.0, resume = true)
-        previewPlayPauseButton.text = "Pause"
+        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Pause"
         updateTimelinePosition(previewStartPositionMs)
         previewHandler.removeCallbacks(previewTicker)
-        previewHandler.postDelayed(previewTicker, 40L)
+        previewHandler.post(previewTicker)
     }
 
     private fun pausePreview() {
-        val position = currentPreviewPositionMs()
-        pausePreviewAt(position)
+        pausePreviewAt(currentPreviewPositionMs())
     }
 
     private fun pausePreviewAt(positionMs: Int) {
         previewIsPlaying = false
         previewHandler.removeCallbacks(previewTicker)
-        val durationMs = if (::durationInput.isInitialized) getDurationSeconds() * 1000 else 10_000
+        val durationMs = getDurationSeconds() * 1000
         val safePosition = positionMs.coerceIn(0, durationMs)
         seekPreviewAnimation(safePosition / 1000.0, resume = false)
         previewStartPositionMs = safePosition
@@ -1879,18 +1883,17 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
     private fun currentPreviewPositionMs(): Int {
         if (!::timeline.isInitialized) return 0
+        val durationMs = getDurationSeconds() * 1000
         if (!previewIsPlaying) {
-            val durationMs = getDurationSeconds() * 1000
             return durationMs * timeline.progress / timeline.max.coerceAtLeast(1)
         }
-        val durationMs = getDurationSeconds() * 1000
         val elapsed = (SystemClock.elapsedRealtime() - previewStartRealtimeMs).toInt()
         return (previewStartPositionMs + elapsed).coerceIn(0, durationMs)
     }
 
     private fun updateTimelinePosition(positionMs: Int) {
         if (!::timeline.isInitialized || !::timelineLabel.isInitialized) return
-        val durationMs = if (::durationInput.isInitialized) getDurationSeconds() * 1000 else 10_000
+        val durationMs = getDurationSeconds() * 1000
         val safePosition = positionMs.coerceIn(0, durationMs)
         timeline.progress = (safePosition.toLong() * timeline.max / durationMs.coerceAtLeast(1)).toInt()
         timelineLabel.text = formatTime(safePosition) + " / " + formatTime(durationMs)
@@ -1899,11 +1902,46 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun seekPreviewAnimation(timeSeconds: Double, resume: Boolean = false) {
         if (!::preview.isInitialized) return
         val safeTime = timeSeconds.coerceAtLeast(0.0)
-        val shouldResume = if (resume) "a.play();" else ""
-        val script = "(function(t){try{document.getAnimations({subtree:true}).forEach(function(a){try{a.pause();a.currentTime=t*1000;" +
-            shouldResume + "}catch(e){}});window.__DANZKU_RENDER_TIME__=t;" +
-            "window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));}catch(e){}})(" + safeTime + ");"
+        val speed = try { getPlaybackSpeed() } catch (_: Throwable) { projectSettings.playbackSpeed }
+        val timeJson = java.lang.Double.toString(safeTime * speed)
+        val speedJson = java.lang.Double.toString(speed)
+        val resumeJson = resume.toString()
+        val script = """
+            (function(t, speed, resume) {
+              try {
+                var animationTime = t * speed;
+                window.__DANZKU_PREVIEW_PLAYING__ = resume;
+                window.__DANZKU_RENDER_TIME__ = animationTime;
+                if (document.getAnimations) {
+                  document.getAnimations({subtree:true}).forEach(function(animation) {
+                    animation.pause();
+                    animation.currentTime = animationTime * 1000;
+                    animation.playbackRate = speed;
+                    if (resume) animation.play();
+                  });
+                }
+                if (resume) {
+                  window.dispatchEvent(new CustomEvent('danzku:preview-play', {detail:{time:animationTime,speed:speed}}));
+                  if (typeof window.resumeDanzkuPreview === 'function') window.resumeDanzkuPreview();
+                } else {
+                  window.dispatchEvent(new CustomEvent('danzku:preview-pause', {detail:{time:animationTime}}));
+                  if (typeof window.pauseDanzkuPreview === 'function') window.pauseDanzkuPreview();
+                }
+                window.dispatchEvent(new CustomEvent('danzku:frame', {detail:{time:animationTime}}));
+              } catch (error) { console.error('DanzKu preview playback error', error); }
+            })($timeJson, $speedJson, $resumeJson);
+        """.trimIndent()
         preview.evaluateJavascript(script, null)
+    }
+
+    private fun dispatchPreviewFrame(timeSeconds: Double) {
+        if (!::preview.isInitialized || !previewIsPlaying) return
+        val speed = try { getPlaybackSpeed() } catch (_: Throwable) { projectSettings.playbackSpeed }
+        val animationTime = java.lang.Double.toString(timeSeconds.coerceAtLeast(0.0) * speed)
+        preview.evaluateJavascript(
+            "(function(t){window.__DANZKU_RENDER_TIME__=t;window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));})($animationTime);",
+            null
+        )
     }
 
     override fun onPause() {
@@ -2094,7 +2132,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                action()
+                if (!syncingProjectControls) action()
             }
             override fun afterTextChanged(s: Editable?) {}
         }
@@ -2112,10 +2150,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun saveProjectSettings() {
         if (!::customWidth.isInitialized || !::customHeight.isInitialized ||
             !::ratioNumerator.isInitialized || !::ratioDenominator.isInitialized ||
-            !::durationInput.isInitialized || !::speedInput.isInitialized ||
+            !::durationSeek.isInitialized || !::speedInput.isInitialized ||
             !::backgroundHexInput.isInitialized
         ) return
 
+        val positionBeforeUpdate = if (::timeline.isInitialized) currentPreviewPositionMs() else 0
+        val wasPlaying = previewIsPlaying
         val safeColor = normalizeHexColor(backgroundHexInput.text.toString()) ?: selectedBackgroundColor
         val safeSpeed = try { getPlaybackSpeed() } catch (_: Throwable) { projectSettings.playbackSpeed }
         val updated = MotionProjectSettings(
@@ -2129,15 +2169,156 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 ?: projectSettings.customRatioNumerator,
             customRatioDenominator = ratioDenominator.text.toString().toIntOrNull()?.coerceIn(1, 100)
                 ?: projectSettings.customRatioDenominator,
-            durationSeconds = durationInput.text.toString().toIntOrNull()?.coerceIn(1, 30)
-                ?: projectSettings.durationSeconds,
+            durationSeconds = (durationSeek.progress + 1).coerceIn(1, 30),
             backgroundMode = selectedBackgroundMode,
             backgroundColor = safeColor,
             playbackSpeed = safeSpeed
         )
         projectSettings = updated
         selectedBackgroundColor = safeColor
+        if (wasPlaying) {
+            previewStartPositionMs = positionBeforeUpdate
+            previewStartRealtimeMs = SystemClock.elapsedRealtime()
+        }
         prefs.edit().putString("project_settings", updated.toJson().toString()).apply()
+        syncSharedProjectControls()
+        applyProjectSettingsToPreview(positionBeforeUpdate / 1000.0)
+    }
+
+    private fun syncSharedProjectControls() {
+        if (syncingProjectControls) return
+        syncingProjectControls = true
+        try {
+            val seconds = projectSettings.durationSeconds
+            if (::durationSeek.isInitialized) durationSeek.progress = seconds - 1
+            if (::durationValueLabel.isInitialized) durationValueLabel.text = "$seconds detik"
+            if (::promptDurationSeek.isInitialized) promptDurationSeek.progress = seconds - 1
+            if (::promptDurationLabel.isInitialized) promptDurationLabel.text = "$seconds detik"
+
+            if (groupButtons.containsKey("resolution")) setChoice("resolution", selectedResolution)
+            if (groupButtons.containsKey("promptResolution")) setChoice("promptResolution", selectedResolution)
+            if (groupButtons.containsKey("ratio")) setChoice("ratio", selectedRatio)
+            if (groupButtons.containsKey("promptRatio")) setChoice("promptRatio", selectedRatio)
+            if (groupButtons.containsKey("backgroundMode")) setChoice("backgroundMode", selectedBackgroundMode)
+            if (groupButtons.containsKey("promptBackgroundMode")) setChoice("promptBackgroundMode", selectedBackgroundMode)
+            if (groupButtons.containsKey("videoSpeed")) setChoice("videoSpeed", selectedVideoSpeed)
+            if (groupButtons.containsKey("promptSpeed")) setChoice("promptSpeed", selectedVideoSpeed)
+
+            if (::speedInput.isInitialized && !speedInput.hasFocus() &&
+                speedInput.text.toString() != projectSettings.playbackSpeed.toString()
+            ) speedInput.setText(projectSettings.playbackSpeed.toString())
+            if (::promptSpeedInput.isInitialized && !promptSpeedInput.hasFocus() &&
+                promptSpeedInput.text.toString() != projectSettings.playbackSpeed.toString()
+            ) promptSpeedInput.setText(projectSettings.playbackSpeed.toString())
+
+            if (::backgroundHexInput.isInitialized && !backgroundHexInput.hasFocus() &&
+                backgroundHexInput.text.toString() != selectedBackgroundColor
+            ) backgroundHexInput.setText(selectedBackgroundColor)
+            if (::promptBackgroundHexInput.isInitialized && !promptBackgroundHexInput.hasFocus() &&
+                promptBackgroundHexInput.text.toString() != selectedBackgroundColor
+            ) promptBackgroundHexInput.setText(selectedBackgroundColor)
+
+            if (::promptCustomWidthInput.isInitialized && !promptCustomWidthInput.hasFocus() &&
+                promptCustomWidthInput.text.toString() != projectSettings.customWidth.toString()
+            ) promptCustomWidthInput.setText(projectSettings.customWidth.toString())
+            if (::promptCustomHeightInput.isInitialized && !promptCustomHeightInput.hasFocus() &&
+                promptCustomHeightInput.text.toString() != projectSettings.customHeight.toString()
+            ) promptCustomHeightInput.setText(projectSettings.customHeight.toString())
+            if (::customWidth.isInitialized && !customWidth.hasFocus() &&
+                customWidth.text.toString() != projectSettings.customWidth.toString()
+            ) customWidth.setText(projectSettings.customWidth.toString())
+            if (::customHeight.isInitialized && !customHeight.hasFocus() &&
+                customHeight.text.toString() != projectSettings.customHeight.toString()
+            ) customHeight.setText(projectSettings.customHeight.toString())
+
+            if (::ratioNumerator.isInitialized && !ratioNumerator.hasFocus() &&
+                ratioNumerator.text.toString() != projectSettings.customRatioNumerator.toString()
+            ) ratioNumerator.setText(projectSettings.customRatioNumerator.toString())
+            if (::ratioDenominator.isInitialized && !ratioDenominator.hasFocus() &&
+                ratioDenominator.text.toString() != projectSettings.customRatioDenominator.toString()
+            ) ratioDenominator.setText(projectSettings.customRatioDenominator.toString())
+            if (::promptRatioNumeratorInput.isInitialized && !promptRatioNumeratorInput.hasFocus() &&
+                promptRatioNumeratorInput.text.toString() != projectSettings.customRatioNumerator.toString()
+            ) promptRatioNumeratorInput.setText(projectSettings.customRatioNumerator.toString())
+            if (::promptRatioDenominatorInput.isInitialized && !promptRatioDenominatorInput.hasFocus() &&
+                promptRatioDenominatorInput.text.toString() != projectSettings.customRatioDenominator.toString()
+            ) promptRatioDenominatorInput.setText(projectSettings.customRatioDenominator.toString())
+
+            if (::backgroundColorPreview.isInitialized) {
+                backgroundColorPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 10)
+            }
+            if (::promptBackgroundPreview.isInitialized) {
+                promptBackgroundPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 11)
+            }
+            if (::promptCustomSpeedRow.isInitialized) {
+                promptCustomSpeedRow.visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
+            }
+            if (::promptCustomSizeRow.isInitialized) {
+                promptCustomSizeRow.visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
+            }
+            if (::promptCustomRatioRow.isInitialized) {
+                promptCustomRatioRow.visibility =
+                    if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
+            }
+        } finally {
+            syncingProjectControls = false
+        }
+    }
+
+    private fun applyProjectSettingsToPreview(timeSeconds: Double = 0.0) {
+        if (!::preview.isInitialized) return
+        val settingsJson = projectSettings.toJson().toString()
+        val colorJson = org.json.JSONObject.quote(selectedBackgroundColor)
+        val backgroundCss = when (selectedBackgroundMode) {
+            "Solid" -> """
+                html, body, #danzku-stage { background-color: $selectedBackgroundColor !important; background-image: none !important; }
+                body > .bg, body > .background, body > .background-layer,
+                #danzku-stage > .bg, #danzku-stage > .background, #danzku-stage > .background-layer { display:none !important; }
+            """.trimIndent()
+            "Green Screen" -> """
+                html, body, #danzku-stage { background-color: $selectedBackgroundColor !important; background-image:none !important; }
+                body::before, body::after, #danzku-stage::before, #danzku-stage::after { background-image:none !important; box-shadow:none !important; }
+                body > .bg, body > .background, body > .background-layer,
+                #danzku-stage > .bg, #danzku-stage > .background, #danzku-stage > .background-layer { display:none !important; }
+            """.trimIndent()
+            else -> ""
+        }
+        val cssJson = org.json.JSONObject.quote(backgroundCss)
+        val timeJson = java.lang.Double.toString(timeSeconds.coerceAtLeast(0.0))
+        val playingJson = previewIsPlaying.toString()
+        val script = """
+            (function(settings, css, time, playing) {
+              try {
+                window.__DANZKU_PROJECT_SETTINGS__ = settings;
+                window.__DANZKU_PROJECT_DURATION__ = settings.durationSeconds;
+                window.__DANZKU_PROJECT_PLAYBACK_SPEED__ = settings.playbackSpeed;
+                window.__DANZKU_PREVIEW_PLAYING__ = playing;
+                document.documentElement.setAttribute('data-danzku-background-mode', settings.backgroundMode);
+                document.documentElement.style.setProperty('--danzku-project-background', settings.backgroundColor);
+                document.documentElement.style.setProperty('--danzku-project-duration', settings.durationSeconds + 's');
+                document.documentElement.style.setProperty('--danzku-project-playback-speed', String(settings.playbackSpeed));
+                var style = document.getElementById('danzku-live-project-overrides');
+                if (!style) { style = document.createElement('style'); style.id = 'danzku-live-project-overrides'; document.head.appendChild(style); }
+                style.textContent = css;
+                if (document.body) {
+                  document.body.setAttribute('data-danzku-background-mode', settings.backgroundMode);
+                  document.body.style.setProperty('--danzku-project-background', settings.backgroundColor);
+                }
+                var animationTime = time * Number(settings.playbackSpeed || 1);
+                window.__DANZKU_RENDER_TIME__ = animationTime;
+                if (document.getAnimations) {
+                  document.getAnimations({subtree:true}).forEach(function(animation) {
+                    animation.playbackRate = Number(settings.playbackSpeed || 1);
+                    if (playing) animation.play();
+                    else { animation.pause(); animation.currentTime = animationTime * 1000; }
+                  });
+                }
+                window.dispatchEvent(new CustomEvent('danzku:project-settings', {detail:settings}));
+                window.dispatchEvent(new CustomEvent('danzku:frame', {detail:{time:animationTime}}));
+              } catch (error) { console.error('DanzKu project settings update failed', error); }
+            })($settingsJson, $cssJson, $timeJson, $playingJson);
+        """.trimIndent()
+        preview.evaluateJavascript(script, null)
     }
 
     private fun updateBackgroundControls() {
@@ -2181,8 +2362,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         if (::customHeight.isInitialized) customHeight.setText(imported.customHeight.toString())
         if (::ratioNumerator.isInitialized) ratioNumerator.setText(imported.customRatioNumerator.toString())
         if (::ratioDenominator.isInitialized) ratioDenominator.setText(imported.customRatioDenominator.toString())
-        if (::durationInput.isInitialized) durationInput.setText(imported.durationSeconds.toString())
         if (::durationSeek.isInitialized) durationSeek.progress = imported.durationSeconds - 1
+        if (::durationValueLabel.isInitialized) durationValueLabel.text = imported.durationSeconds.toString() + " detik"
+        if (::promptDurationSeek.isInitialized) promptDurationSeek.progress = imported.durationSeconds - 1
+        if (::promptDurationLabel.isInitialized) promptDurationLabel.text = imported.durationSeconds.toString() + " detik"
         if (::speedInput.isInitialized) speedInput.setText(imported.playbackSpeed.toString())
         if (::backgroundHexInput.isInitialized) backgroundHexInput.setText(imported.backgroundColor)
         if (::backgroundColorPreview.isInitialized) {
@@ -2368,10 +2551,9 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     }
 
     private fun getDurationSeconds(): Int {
-        val value = if (::durationInput.isInitialized) {
-            durationInput.text.toString().toIntOrNull()
-        } else null
-        return (value ?: projectSettings.durationSeconds).coerceIn(1, 30)
+        val value = if (::durationSeek.isInitialized) durationSeek.progress + 1
+        else projectSettings.durationSeconds
+        return value.coerceIn(1, 30)
     }
 
     private fun getEncodePreset(): String = when (selectedRenderSpeed) {
@@ -2399,17 +2581,30 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }
     }
 
-    private fun refreshPreview() {
+    private fun refreshPreview(
+        restorePositionMs: Int? = null,
+        resumePlayback: Boolean? = null
+    ) {
         val rawHtml = editor.text.toString()
         if (rawHtml.isBlank()) return
-        pausePreviewAt(0)
+        val wasPlaying = resumePlayback ?: previewIsPlaying
+        val positionMs = (restorePositionMs ?: if (::timeline.isInitialized) currentPreviewPositionMs() else 0)
+            .coerceIn(0, getDurationSeconds() * 1000)
+        previewIsPlaying = false
+        previewHandler.removeCallbacks(previewTicker)
+        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
         saveProjectSettings()
         val html = injectProjectSettingsIntoHtml(rawHtml)
         prefs.edit().putString("html", rawHtml).apply()
         preview.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
-                seekPreviewAnimation(0.0, resume = false)
-                updateTimelinePosition(0)
+                if (wasPlaying) {
+                    startPreviewPlayback(positionMs)
+                } else {
+                    seekPreviewAnimation(positionMs / 1000.0, resume = false)
+                    updateTimelinePosition(positionMs)
+                }
+                applyProjectSettingsToPreview(positionMs / 1000.0)
             }
         }
         preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
@@ -2441,8 +2636,18 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val outputFormat = selectedFormat
         val preset = getEncodePreset()
         val cpuThreads = getCpuThreads()
+        val forceSoftware = selectedRenderEngine == "Software"
+        val previewWasPlaying = previewIsPlaying
+        val previewPositionMs = currentPreviewPositionMs()
+        if (previewWasPlaying) pausePreview()
         prefs.edit().putString("html", rawHtml).apply()
-        setRendering(true, if (selectedRenderEngine == "Software") "Menyiapkan CPU software encoder…" else "Preflight hardware encoder…")
+        resetRenderLog()
+        appendRenderLog("Project: ${dimensions.first}×${dimensions.second} · ${seconds}s · ${fps} FPS · ${playbackSpeed}×")
+        appendRenderLog("Output: ${outputFormat} / ${codec} · bitrate ${bitrate / 1_000_000} Mbps · engine ${if (forceSoftware) "Software" else "Auto"}")
+        appendRenderLog("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
+        progress.progress = 0
+        renderPercentLabel.text = "0%"
+        setRendering(true, if (forceSoftware) "Menyiapkan CPU software encoder…" else "Preflight hardware encoder…")
 
         thread(name = "danzku-local-render") {
             try {
@@ -2458,14 +2663,19 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                     playbackSpeed = playbackSpeed,
                     encodePreset = preset,
                     cpuThreads = cpuThreads,
-                    forceSoftware = selectedRenderEngine == "Software"
+                    forceSoftware = forceSoftware,
+                    onLog = { line -> appendRenderLog(line) }
                 ) { percent, detail ->
                     runOnUiThread {
                         progress.progress = percent
+                        renderPercentLabel.text = "$percent%"
                         status.text = detail
+                        appendRenderLog("$percent% · $detail")
                     }
                 }
                 val saved = saveVideo(result.file, result.outputFormat)
+                appendRenderLog("Output tersimpan: ${saved.second}")
+                appendRenderLog("Encoder: ${result.encoderName} · hardware=${result.hardwareAccelerated}")
                 val outputName = saved.second.substringAfterLast("/")
                 runOnUiThread {
                     addRecentHistory(
@@ -2491,11 +2701,15 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                             result.playbackSpeed + "×" + fallback
                     )
                     Toast.makeText(this, "Video tersimpan: " + saved.second, Toast.LENGTH_LONG).show()
+                    refreshPreview(previewPositionMs, previewWasPlaying)
                 }
             } catch (t: Throwable) {
+                appendRenderLog("ERROR: " + (t.message ?: t.javaClass.simpleName))
+                appendRenderLog(t.stackTraceToString())
                 runOnUiThread {
                     setRendering(false, "Render gagal · " + (t.message ?: t.javaClass.simpleName))
-                    Toast.makeText(this, "Render gagal. Baca status untuk detail.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Render gagal. Baca log debug untuk detail.", Toast.LENGTH_LONG).show()
+                    refreshPreview(previewPositionMs, previewWasPlaying)
                 }
             }
         }
@@ -2828,9 +3042,82 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         renderInProgress = active
         renderButton.isEnabled = !active
         renderButton.alpha = if (active) 0.55f else 1f
-        progress.visibility = if (active) View.VISIBLE else View.GONE
-        if (!active) progress.progress = 0
+        progress.visibility = View.VISIBLE
+        renderPercentLabel.text = progress.progress.coerceIn(0, 100).toString() + "%"
         status.text = message
         renderButton.text = if (active) "Rendering…" else "Render video di HP"
+        appendRenderLog(message)
+    }
+
+    private fun resetRenderLog() {
+        renderLogBuffer.setLength(0)
+        renderStartedAtMs = SystemClock.elapsedRealtime()
+        if (::renderLogView.isInitialized) renderLogView.text = ""
+        appendRenderLog("DanzKu Motion Studio · render session started")
+    }
+
+    private fun appendRenderLog(message: String) {
+        if (message.isBlank()) return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread { appendRenderLog(message) }
+            return
+        }
+        val elapsedSeconds = ((SystemClock.elapsedRealtime() - renderStartedAtMs).coerceAtLeast(0L) / 1000L)
+        val stamp = String.format(java.util.Locale.US, "[%02d:%02d] ", elapsedSeconds / 60L, elapsedSeconds % 60L)
+        renderLogBuffer.append(stamp).append(message.trim()).append('\n')
+        if (renderLogBuffer.length > 220_000) {
+            renderLogBuffer.delete(0, renderLogBuffer.length - 180_000)
+        }
+        if (::renderLogView.isInitialized) {
+            renderLogView.text = renderLogBuffer.toString()
+            if (::renderLogScroll.isInitialized) {
+                renderLogScroll.post { renderLogScroll.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+    }
+
+    private fun copyRenderLog() {
+        val text = renderLogBuffer.toString().trim()
+        if (text.isEmpty()) {
+            toast("Log render masih kosong")
+            return
+        }
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("DanzKu Render Debug Log", text))
+        toast("Log debug berhasil disalin")
+    }
+
+    private fun saveRenderLog() {
+        val text = renderLogBuffer.toString().trim()
+        if (text.isEmpty()) {
+            toast("Belum ada log untuk disimpan")
+            return
+        }
+        pendingRenderLog = text + "\n"
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "DanzKu-Render-Log-" + System.currentTimeMillis() + ".txt")
+        }
+        try {
+            startActivityForResult(intent, 4102)
+        } catch (error: Throwable) {
+            toast("Tidak bisa membuka penyimpanan file: " + (error.message ?: "unknown"))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 4102 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.openOutputStream(uri)?.use { output ->
+                output.write(pendingRenderLog.toByteArray(Charsets.UTF_8))
+            } ?: throw IllegalStateException("Tidak bisa membuka file tujuan")
+            toast("Log debug berhasil disimpan")
+        } catch (error: Throwable) {
+            toast("Gagal menyimpan log: " + (error.message ?: "unknown"))
+        }
     }
 }
