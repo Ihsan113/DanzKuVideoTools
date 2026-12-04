@@ -156,6 +156,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         window.navigationBarColor = background
         window.decorView.systemUiVisibility = 0
         selectedCpuThreads = prefs.getString("cpu_threads", "Auto") ?: "Auto"
+        selectedRenderEngine = prefs.getString("render_engine", "Auto") ?: "Auto"
         projectSettings = try {
             MotionProjectSettings.fromJson(
                 org.json.JSONObject(prefs.getString("project_settings", "{}") ?: "{}")
@@ -516,6 +517,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             selectedBackgroundMode
         ) {
             selectedBackgroundMode = it
+            if (it == "Green Screen" && selectedBackgroundColor == "#071321") {
+                selectedBackgroundColor = "#00FF00"
+                backgroundHexInput.setText(selectedBackgroundColor)
+                backgroundColorPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 10)
+            }
             updateBackgroundControls()
             saveProjectSettings()
             refreshPreview()
@@ -952,6 +958,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         engineCard.addView(sectionTitle("Render engine", "HARDWARE / CPU"))
         addChoiceGroup(engineCard, "renderEngine", listOf("Auto", "Software"), selectedRenderEngine) {
             selectedRenderEngine = it
+            prefs.edit().putString("render_engine", it).apply()
         }
         engineCard.addView(space(5))
         engineCard.addView(label(
@@ -1623,6 +1630,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         fpsInput.setText(selectedFps)
         speedInput.setText("1.0")
         updateCustomRows()
+        updatePreviewViewport()
+        saveProjectSettings()
         refreshPresetSelection()
         toast(name + " preset diterapkan")
     }
@@ -1696,7 +1705,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun projectSettingsFromHtml(html: String): MotionProjectSettings? {
         return try {
             val match = Regex(
-                """<script\\b[^>]*id=["']danzku-project-settings["'][^>]*>(.*?)</script>""",
+                """<script\b[^>]*id=["']danzku-project-settings["'][^>]*>(.*?)</script>""",
                 setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
             ).find(html) ?: return null
             MotionProjectSettings.fromJson(org.json.JSONObject(match.groupValues[1].trim()))
@@ -1782,15 +1791,15 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         val cleanHtml = sourceHtml
             .replace(
-                Regex("""<style\\b[^>]*id=["']danzku-project-overrides["'][^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+                Regex("""<style\b[^>]*id=["']danzku-project-overrides["'][^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
                 ""
             )
             .replace(
-                Regex("""<script\\b[^>]*id=["']danzku-project-settings["'][^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+                Regex("""<script\b[^>]*id=["']danzku-project-settings["'][^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
                 ""
             )
             .replace(
-                Regex("""<script\\b[^>]*>(?:(?!</script>).)*window.__DANZKU_PROJECT_SETTINGS__.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+                Regex("""<script\b[^>]*>(?:(?!</script>).)*window.__DANZKU_PROJECT_SETTINGS__.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
                 ""
             )
         val headClose = Regex("</head>", RegexOption.IGNORE_CASE)
