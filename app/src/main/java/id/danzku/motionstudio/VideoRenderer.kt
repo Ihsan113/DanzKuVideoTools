@@ -35,15 +35,66 @@ data class RenderResult(
     val width: Int,
     val height: Int,
     val fps: Int,
-    val bitrate: Int
+    val bitrate: Int,
+    val outputFormat: String = "MP4",
+    val playbackSpeed: Double = 1.0,
+    val fallbackReason: String? = null
 )
 
 class VideoRenderer(private val context: Context, private val webView: WebView) {
     private val main = Handler(Looper.getMainLooper())
 
     fun render(
+        html: String,
+        width: Int,
+        height: Int,
+        seconds: Int,
+        fps: Int,
+        codec: String,
+        bitrate: Int,
+        outputFormat: String,
+        playbackSpeed: Double,
+        encodePreset: String,
+        onProgress: (Int, String) -> Unit
+    ): RenderResult {
+        val mime = when (codec) {
+            "H.265" -> MediaFormat.MIMETYPE_VIDEO_HEVC
+            "VP9" -> MediaFormat.MIMETYPE_VIDEO_VP9
+            else -> MediaFormat.MIMETYPE_VIDEO_AVC
+        }
+        require(outputFormat in listOf("MP4", "MOV", "WebM")) { "Format output tidak didukung" }
+        require(codec in listOf("H.264", "H.265", "VP9")) { "Codec tidak didukung" }
+        require(playbackSpeed in 0.25..4.0) { "Kecepatan video harus 0,25×–4×" }
+        require(encodePreset in listOf("ultrafast", "veryfast", "medium")) { "Preset render tidak valid" }
+
+        if (outputFormat == "MP4" && codec != "VP9") {
+            try {
+                return renderHardware(
+                    html, width, height, seconds, fps, mime, bitrate, playbackSpeed, onProgress
+                )
+            } catch (hardwareError: Throwable) {
+                onProgress(
+                    0,
+                    "Hardware menolak " + width + "×" + height + " · fallback " +
+                        codec + " CPU " + encodePreset
+                )
+                return SoftwareFallbackRenderer(context, webView).render(
+                    html, width, height, seconds, fps, codec, bitrate, outputFormat,
+                    playbackSpeed, encodePreset, hardwareError.message, onProgress
+                )
+            }
+        }
+
+        return SoftwareFallbackRenderer(context, webView).render(
+            html, width, height, seconds, fps, codec, bitrate, outputFormat,
+            playbackSpeed, encodePreset, null, onProgress
+        )
+    }
+
+    private fun renderHardware(
         html: String, width: Int, height: Int, seconds: Int, fps: Int,
-        mime: String, bitrate: Int, onProgress: (Int, String) -> Unit
+        mime: String, bitrate: Int, playbackSpeed: Double,
+        onProgress: (Int, String) -> Unit
     ): RenderResult {
         require(width >= 320 && height >= 320 && width % 2 == 0 && height % 2 == 0) { "Dimensi harus minimal 320 px dan genap" }
         require(seconds in 1..30) { "Durasi lokal harus 1–30 detik" }
@@ -81,7 +132,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             val info = MediaCodec.BufferInfo()
             for (index in 0 until totalFrames) {
                 val ptsUs = index * 1_000_000L / fps
-                seekAnimation(index.toDouble() / fps)
+                seekAnimation(index.toDouble() / fps * playbackSpeed)
                 captureFrame(frame)
                 egl.drawFrame(frame, ptsUs * 1000L)
                 val state = drain(codec, muxer, info, false, trackIndex, muxerStarted)
@@ -104,7 +155,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             }
             if (!eos) throw IllegalStateException("Encoder tidak mengirim tanda akhir video")
             if (!muxerStarted || trackIndex < 0) throw IllegalStateException("Encoder tidak menghasilkan track MP4")
-            return RenderResult(output, encoder.info.name, encoder.hardware, width, height, fps, bitrate)
+            return RenderResult(output, encoder.info.name, encoder.hardware, width, height, fps, bitrate, "MP4", playbackSpeed)
         } catch (t: Throwable) {
             output.delete()
             throw t
