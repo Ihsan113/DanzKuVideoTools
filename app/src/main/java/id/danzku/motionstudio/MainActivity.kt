@@ -1473,6 +1473,138 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }
     }
 
+    private fun showPromptTemplateDialog() {
+        val templates = arrayOf(
+            "Motion graphics modern",
+            "Logo intro / reveal",
+            "Kinetic typography",
+            "Looping background",
+            "Product showcase",
+            "Social media vertical"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Prompt AI · pilih template")
+            .setMessage("Pilih gaya animasi. Prompt akan disesuaikan dengan pengaturan output yang sedang dipilih, sekaligus diberi aturan agar tetap responsif di rasio lain.")
+            .setItems(templates) { _, index ->
+                showPromptTemplatePreview(templates[index])
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun showPromptTemplatePreview(templateName: String) {
+        val prompt = buildResponsivePrompt(templateName)
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), 0)
+        }
+        wrapper.addView(label("PROMPT TEMPLATE · " + templateName.uppercase(), 10, cyan, true))
+        wrapper.addView(space(7))
+        wrapper.addView(label(
+            "Prompt ini disalin ke clipboard. Tempelkan ke ChatGPT, Gemini, Claude, atau AI coding pilihanmu.",
+            11, textSecondary, false
+        ))
+        wrapper.addView(space(10))
+        val promptText = TextView(this).apply {
+            text = prompt
+            setTextColor(textPrimary)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(fieldColor, 13)
+            textIsSelectable = true
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(promptText)
+        }
+        wrapper.addView(scroll, LinearLayout.LayoutParams(-1, dp(300)))
+
+        AlertDialog.Builder(this)
+            .setTitle("Prompt siap pakai")
+            .setView(wrapper)
+            .setPositiveButton("Salin prompt") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("DanzKu responsive animation prompt", prompt))
+                toast("Prompt berhasil disalin")
+            }
+            .setNeutralButton("Template lain") { _, _ ->
+                showPromptTemplateDialog()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun buildResponsivePrompt(templateName: String): String {
+        val selectedTarget = try {
+            val size = resolveSize()
+            size.first.toString() + "×" + size.second + " px"
+        } catch (_: Throwable) {
+            selectedResolution
+        }
+        val selectedFrameRate = if (selectedFps == "Custom") fpsInput.text.toString() + " FPS" else selectedFps + " FPS"
+        val brief = when (templateName) {
+            "Logo intro / reveal" ->
+                "Create a premium logo reveal: a clean entrance, a memorable central reveal, subtle secondary motion, and a polished end hold. Keep the logo mark and any essential text inside a generous safe area."
+            "Kinetic typography" ->
+                "Create a kinetic typography animation with a clear reading hierarchy, expressive but controlled text motion, excellent contrast, and a deliberate final composition. Text must reflow and resize without clipping on portrait, square, and landscape canvases."
+            "Looping background" ->
+                "Create a seamless looping abstract motion background with layered depth, restrained gradients, soft lighting, and smooth cyclical movement. The first and last frame must match so the animation can loop cleanly."
+            "Product showcase" ->
+                "Create a premium product showcase with a clear hero object, a balanced composition, smooth camera-like transitions, elegant labels, and enough breathing room for the product to remain visible at every aspect ratio."
+            "Social media vertical" ->
+                "Create a vertical-first social motion design with a strong opening hook, central subject, readable short headline, and a clean end card. Keep important content inside platform-safe margins, but automatically rearrange for landscape and square output."
+            else ->
+                "Create a polished modern motion-graphics scene with layered shapes, smooth transitions, depth, clear visual hierarchy, refined timing, and a strong opening and closing composition."
+        }
+
+        return """
+You are a senior motion designer and responsive HTML animation engineer.
+
+TASK
+$brief
+
+CURRENT EXPORT TARGET
+- Current resolution: $selectedTarget
+- Current aspect ratio: $selectedRatio
+- Current frame rate: $selectedFrameRate
+- The current target is only the starting preview. The same HTML must remain visually balanced at 720p, 1080p, 1440p/2K, 2160p/4K, portrait 9:16, square 1:1, 4:5, ultrawide 21:9, and custom dimensions.
+
+DELIVERABLE
+Return one complete, self-contained HTML document with inline CSS and JavaScript. Do not return explanations, markdown fences, external build steps, or multiple files.
+
+RESPONSIVE CANVAS RULES — MUST FOLLOW
+1. The animation stage must always fill the browser viewport: html, body and the root stage use width:100%; height:100%; margin:0; overflow:hidden. Do not hardcode a 1920×1080 page size or assume the viewport is 16:9.
+2. Use a fluid composition. Prefer %, vw, vh, vmin, container query units, min(), max(), and clamp() for layout and typography. Use fixed px only for tiny details such as a 1px border or hairline.
+3. Keep the main subject, logo, and text within a safe area of at least 5% on every edge. Never let important content touch or cross the frame boundary.
+4. Use aspect-aware layout rules. Add appropriate media queries for portrait, square, landscape, and very wide viewports. Recompose or reposition elements when the aspect ratio changes; do not merely stretch the landscape layout into portrait.
+5. Text must remain readable and never overflow. Use clamp() for font sizes, sensible max-width, balanced line-height, and deliberate wrapping. Avoid long unbroken words.
+6. For SVG, define a viewBox and use preserveAspectRatio="xMidYMid meet" unless a full-bleed background intentionally needs another mode. Never distort logos or circular objects.
+7. For Canvas, use a ResizeObserver and resize the backing buffer from the canvas CSS dimensions multiplied by a capped devicePixelRatio. Recalculate drawing coordinates whenever the viewport changes.
+8. Avoid raster assets with a fixed low resolution. Prefer SVG and CSS shapes for scalable design. Do not use remote images, remote fonts, CDNs, or network-dependent libraries. Keep the file self-contained.
+9. Use one coordinate system for the complete scene and ensure the scene still composes correctly when width/height or aspect ratio changes.
+
+DETERMINISTIC ANIMATION RULES FOR VIDEO RENDERING
+1. Implement a renderAt(timeSeconds) function that updates the entire scene from an absolute time value.
+2. Listen for the custom event "danzku:frame". Read event.detail.time as seconds and call renderAt(event.detail.time).
+3. Also read window.__DANZKU_RENDER_TIME__ on startup so the scene can be rendered at a specific timestamp.
+4. Do not rely on setInterval, random timing, network responses, or wall-clock time to decide the animation state. If randomness is needed, use a fixed seed.
+5. requestAnimationFrame may be used for normal browser preview only; the renderAt(timeSeconds) function must still reproduce the exact same visual frame when called repeatedly with the same time.
+6. Make every important animated element derive its position, opacity, rotation, or scale from the supplied absolute time. Do not make the output depend on how quickly the phone captures frames.
+
+QUALITY RULES
+- Use responsive spacing and a clear hierarchy.
+- Maintain strong contrast and avoid tiny text.
+- Avoid visual clutter, accidental cropping, and elements that disappear at narrow ratios.
+- Use smooth, intentional transitions and consistent easing.
+- Ensure the first frame is visually intentional, not blank.
+- Ensure the final frame has a clean hold or loop point.
+- Keep the code concise, readable, and robust in Android WebView.
+
+Before returning the HTML, mentally validate the scene at both 16:9 landscape and 9:16 portrait, then at square 1:1. The result must adapt without clipping, stretching, or awkward empty gaps.
+""".trimIndent()
+    }
+
     private fun showLicenseNotice() {
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
