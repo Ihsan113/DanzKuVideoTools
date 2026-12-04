@@ -487,10 +487,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     }
 
     private fun dispatchCloud(token: String, html: String, width: Int, height: Int, fps: Int, bitrate: Int) {
+        val seconds = (durationSpinner.selectedItemPosition + 1) * 5
         setRendering(true, "Mengirim render ke GitHub Actions…")
         thread(name = "cloud-render") {
             try {
-                CloudRenderClient.dispatch(token, html, width, height, fps, (durationSpinner.selectedItemPosition + 1) * 5, bitrate)
+                CloudRenderClient.dispatch(token, html, width, height, fps, seconds, bitrate)
                 runOnUiThread {
                     setRendering(false, "Job cloud dikirim · " + width + "×" + height + " · " + fps + " FPS")
                     AlertDialog.Builder(this).setTitle("Render dikirim")
