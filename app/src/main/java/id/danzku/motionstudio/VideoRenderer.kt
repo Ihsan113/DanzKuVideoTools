@@ -45,7 +45,7 @@ private data class EglFrameMetrics(val textureAcquireMs: Double, val drawMs: Dou
 
 private class HardwareRenderFailureException(cause: Throwable) :
     IllegalStateException(
-        "Hardware render gagal. Tidak ada fallback otomatis agar pilihan Hardware tidak diam-diam berubah menjadi Software. Periksa log atau pilih Auto/Software.",
+        "Hardware render gagal. Mode Hardware tidak beralih diam-diam ke Software; mode Auto dapat mengulang ekspor dengan fallback Software.",
         cause
     )
 
@@ -119,7 +119,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
                     onLog = onLog,
                     onProgress = { _, _ -> },
-                    frameLimit = probeFrames
+                    frameLimit = probeFrames,
+                    requireHardwareEncoder = true
                 )
             } catch (preflightError: Exception) {
                 val reason = preflightError.cause?.message ?: preflightError.message
@@ -143,12 +144,19 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
                     onLog = onLog,
                     onProgress = onProgress,
-                    frameLimit = null
+                    frameLimit = null,
+                    requireHardwareEncoder = true
                 )
             } catch (mainRenderError: Exception) {
-                onLog("Hardware render failed: " + mainRenderError.stackTraceToString())
-                if (mainRenderError is HardwareRenderFailureException) throw mainRenderError
-                throw HardwareRenderFailureException(mainRenderError)
+                onLog("Auto hardware render failed after successful preflight: " + mainRenderError.stackTraceToString())
+                val reason = mainRenderError.cause?.message ?: mainRenderError.message
+                    ?: "Hardware gagal saat render utama"
+                onLog("Auto fallback · restarting the full export with FFmpeg software from frame 1")
+                onProgress(0, "Hardware gagal · mengulang ekspor dari awal dengan Software")
+                SoftwareFallbackRenderer(context, webView).render(
+                    html, width, height, seconds, fps, codec, bitrate, outputFormat,
+                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress
+                )
             }
         }
 
