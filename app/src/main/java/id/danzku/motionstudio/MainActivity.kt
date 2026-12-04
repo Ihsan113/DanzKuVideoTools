@@ -448,6 +448,208 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(previewCard)
         content.addView(space(11))
 
+        val projectCard = card()
+        projectCard.addView(sectionTitle("Pengaturan proyek", "CANVAS & MOTION"))
+        projectCard.addView(space(8))
+
+        projectCard.addView(label("Resolusi kanvas", 11, textSecondary, true))
+        addChoiceGroup(
+            projectCard, "resolution",
+            listOf("720p", "1080p", "2K", "4K", "Custom"),
+            selectedResolution
+        ) {
+            selectedResolution = it
+            updateCustomRows()
+            updatePreviewViewport()
+            saveProjectSettings()
+        }
+        customSizeRow = horizontal().apply { visibility = View.GONE }
+        customWidth = numberField("Lebar px", projectSettings.customWidth.toString())
+        customHeight = numberField("Tinggi px", projectSettings.customHeight.toString())
+        customSizeRow.addView(customWidth, LinearLayout.LayoutParams(0, dp(42), 1f))
+        customSizeRow.addView(spaceWidth(8))
+        customSizeRow.addView(customHeight, LinearLayout.LayoutParams(0, dp(42), 1f))
+        projectCard.addView(space(7))
+        projectCard.addView(customSizeRow)
+
+        customWidth.addTextChangedListener(projectSettingsWatcher {
+            updatePreviewViewport()
+            saveProjectSettings()
+        })
+        customHeight.addTextChangedListener(projectSettingsWatcher {
+            updatePreviewViewport()
+            saveProjectSettings()
+        })
+
+        projectCard.addView(space(12))
+        projectCard.addView(label("Aspect ratio", 11, textSecondary, true))
+        addChoiceGroup(
+            projectCard, "ratio",
+            listOf("16:9", "9:16", "1:1", "4:5", "21:9", "Custom"),
+            selectedRatio
+        ) {
+            selectedRatio = it
+            updateCustomRows()
+            updatePreviewViewport()
+            saveProjectSettings()
+        }
+        customRatioRow = horizontal().apply { visibility = View.GONE }
+        ratioNumerator = numberField("Lebar rasio", projectSettings.customRatioNumerator.toString())
+        ratioDenominator = numberField("Tinggi rasio", projectSettings.customRatioDenominator.toString())
+        customRatioRow.addView(ratioNumerator, LinearLayout.LayoutParams(0, dp(42), 1f))
+        customRatioRow.addView(spaceWidth(8))
+        customRatioRow.addView(ratioDenominator, LinearLayout.LayoutParams(0, dp(42), 1f))
+        projectCard.addView(space(7))
+        projectCard.addView(customRatioRow)
+        val ratioProjectWatcher = projectSettingsWatcher {
+            updatePreviewViewport()
+            saveProjectSettings()
+        }
+        ratioNumerator.addTextChangedListener(ratioProjectWatcher)
+        ratioDenominator.addTextChangedListener(ratioProjectWatcher)
+
+        projectCard.addView(space(14))
+        projectCard.addView(label("Background kanvas", 11, textSecondary, true))
+        addChoiceGroup(
+            projectCard, "backgroundMode",
+            listOf("Original", "Solid", "Green Screen"),
+            selectedBackgroundMode
+        ) {
+            selectedBackgroundMode = it
+            updateBackgroundControls()
+            saveProjectSettings()
+            refreshPreview()
+        }
+        val backgroundRow = horizontal()
+        backgroundColorPreview = View(this).apply {
+            background = rounded(parseProjectColor(selectedBackgroundColor), 10)
+        }
+        backgroundRow.addView(backgroundColorPreview, LinearLayout.LayoutParams(dp(42), dp(42)))
+        backgroundRow.addView(spaceWidth(9))
+        backgroundHexInput = EditText(this).apply {
+            hint = "#071321"
+            setText(selectedBackgroundColor)
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            textSize = 13f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(fieldColor, 12)
+        }
+        backgroundRow.addView(backgroundHexInput, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val applyColor = smallTextButton("Terapkan")
+        applyColor.setOnClickListener {
+            val color = normalizeHexColor(backgroundHexInput.text.toString())
+            if (color == null) {
+                toast("Gunakan kode HEX seperti #12AEEF")
+            } else {
+                selectedBackgroundColor = color
+                backgroundHexInput.setText(color)
+                backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
+                saveProjectSettings()
+                refreshPreview()
+            }
+        }
+        backgroundRow.addView(spaceWidth(7))
+        backgroundRow.addView(applyColor)
+        projectCard.addView(space(7))
+        projectCard.addView(backgroundRow)
+        val swatches = horizontal()
+        listOf("#071321", "#FFFFFF", "#000000", "#00FF00", "#00AEEF", "#FFB000").forEach { hex ->
+            val swatch = View(this).apply {
+                background = GradientDrawable().apply {
+                    setColor(parseProjectColor(hex))
+                    cornerRadius = dp(9).toFloat()
+                    setStroke(dp(1), Color.rgb(71, 91, 112))
+                }
+                isClickable = true
+                setOnClickListener {
+                    selectedBackgroundColor = hex
+                    backgroundHexInput.setText(hex)
+                    backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
+                    saveProjectSettings()
+                    refreshPreview()
+                }
+            }
+            swatches.addView(swatch, LinearLayout.LayoutParams(0, dp(29), 1f).apply {
+                if (swatches.childCount > 0) marginStart = dp(6)
+            })
+        }
+        projectCard.addView(space(7))
+        projectCard.addView(swatches)
+        projectCard.addView(space(4))
+        projectCard.addView(label(
+            "Original mengikuti HTML · Solid memakai HEX pilihanmu · Green Screen memasang latar chroma key.",
+            10, textSecondary, false
+        ))
+        backgroundHexInput.addTextChangedListener(projectSettingsWatcher {
+            normalizeHexColor(backgroundHexInput.text.toString())?.let { color ->
+                selectedBackgroundColor = color
+                backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
+                saveProjectSettings()
+            }
+        })
+
+        projectCard.addView(space(14))
+        val durationHeader = horizontal()
+        durationHeader.addView(label("Durasi proyek", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        durationValueLabel = label(projectSettings.durationSeconds.toString() + " detik", 12, cyan, true)
+        durationHeader.addView(durationValueLabel)
+        projectCard.addView(durationHeader)
+        durationSeek = android.widget.SeekBar(this).apply {
+            max = 29
+            progress = projectSettings.durationSeconds - 1
+            progressTintList = ColorStateList.valueOf(cyan)
+            thumbTintList = ColorStateList.valueOf(cyan)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        val seconds = progress + 1
+                        if (durationInput.text.toString() != seconds.toString()) durationInput.setText(seconds.toString())
+                        durationValueLabel.text = seconds.toString() + " detik"
+                        updateTimelineDuration()
+                        saveProjectSettings()
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            })
+        }
+        projectCard.addView(durationSeek)
+        durationInput = numberField("1–30 detik", projectSettings.durationSeconds.toString())
+        projectCard.addView(durationInput, LinearLayout.LayoutParams(-1, dp(42)))
+        durationInput.addTextChangedListener(projectSettingsWatcher {
+            val seconds = durationInput.text.toString().toIntOrNull()
+            if (seconds != null && seconds in 1..30) {
+                durationSeek.progress = seconds - 1
+                durationValueLabel.text = seconds.toString() + " detik"
+                updateTimelineDuration()
+                saveProjectSettings()
+            }
+        })
+
+        projectCard.addView(space(14))
+        projectCard.addView(label("Kecepatan animasi", 11, textSecondary, true))
+        addChoiceGroup(
+            projectCard, "videoSpeed",
+            listOf("0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "Custom"),
+            selectedVideoSpeed
+        ) {
+            selectedVideoSpeed = it
+            customSpeedRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
+            if (it != "Custom") speedInput.setText(it.replace("×", ""))
+            saveProjectSettings()
+        }
+        customSpeedRow = horizontal().apply { visibility = View.GONE }
+        speedInput = decimalField("Custom speed (0.25–4.0)", projectSettings.playbackSpeed.toString())
+        customSpeedRow.addView(speedInput, LinearLayout.LayoutParams(-1, dp(42)))
+        projectCard.addView(space(7))
+        projectCard.addView(customSpeedRow)
+        speedInput.addTextChangedListener(projectSettingsWatcher { saveProjectSettings() })
+        content.addView(projectCard)
+        content.addView(space(11))
+
         val sourceCard = card()
         val sourceHeader = horizontal()
         val sourceTitle = LinearLayout(this).apply {
