@@ -2,7 +2,7 @@
 
 A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays on the phone. There is no account, activation, token, cloud renderer or license server.
 
-## Version 0.9.6 (versionCode 15)
+## Version 0.9.7 (versionCode 16)
 
 ### Project settings in Editor
 - Resolution: 720p, 1080p, 2K, 4K and custom dimensions.

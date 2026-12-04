@@ -23,6 +23,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -115,6 +116,11 @@ class MainActivity : Activity() {
     private val previewHandler = Handler(Looper.getMainLooper())
     private var previewIsPlaying = false
     private var previewPageReady = false
+    private var previewRuntimeError: String? = null
+    private lateinit var editorValidationBanner: LinearLayout
+    private lateinit var editorValidationText: TextView
+    private lateinit var promptValidationBanner: LinearLayout
+    private lateinit var promptValidationText: TextView
     private var previewWasPlayingBeforeScrub = false
     private var previewStartRealtimeMs = 0L
     private var previewStartPositionMs = 0
@@ -227,7 +233,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         brand.addView(label("DANZKU", 10, cyan, true))
         brand.addView(label("Motion Studio", 20, textPrimary, true))
         topBar.addView(brand)
-        val version = label("v0.9.6", 10, textSecondary, true)
+        val version = label("v0.9.7", 10, textSecondary, true)
         topBar.addView(version)
         root.addView(topBar)
 
@@ -401,7 +407,21 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             settings.loadsImagesAutomatically = true
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = false
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                    if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        val line = consoleMessage.lineNumber()
+                        val msg = consoleMessage.message().orEmpty().trim()
+                        if (msg.isNotEmpty()) {
+                            runOnUiThread {
+                                previewRuntimeError = if (line > 0) "JS Error (baris $line): $msg" else "JS Error: $msg"
+                                refreshHtmlValidationUi()
+                            }
+                        }
+                    }
+                    return super.onConsoleMessage(consoleMessage)
+                }
+            }
             webViewClient = WebViewClient()
         }
         previewStage = FrameLayout(this).apply {
@@ -725,12 +745,21 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         editorPanel.addView(space(9))
         editorPanel.addView(sourceActions)
         sourceCard.addView(editorPanel)
+        editor.addTextChangedListener(projectSettingsWatcher {
+            previewRuntimeError = null
+            refreshHtmlValidationUi()
+        })
         editorToggle.setOnClickListener {
             val opening = editorPanel.visibility != View.VISIBLE
             editorPanel.visibility = if (opening) View.VISIBLE else View.GONE
             editorToggle.text = if (opening) "Tutup editor" else "Buka editor"
         }
         content.addView(sourceCard)
+        content.addView(space(10))
+        val editorBannerPair = createValidationBanner()
+        editorValidationBanner = editorBannerPair.first
+        editorValidationText = editorBannerPair.second
+        content.addView(editorValidationBanner)
         content.addView(space(12))
         content.addView(button("Lanjut ke pengaturan ekspor", true).apply {
             setOnClickListener { navigateTo("export") }
@@ -760,7 +789,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             11, textSecondary, false
         ))
         content.addView(intro)
-        content.addView(space(13))
+        content.addView(space(10))
+        val promptBannerPair = createValidationBanner()
+        promptValidationBanner = promptBannerPair.first
+        promptValidationText = promptBannerPair.second
+        content.addView(promptValidationBanner)
+        content.addView(space(10))
 
         val templateCard = card()
         templateCard.addView(sectionTitle("1. Tujuan video", "TEMPLATE"))
@@ -1160,6 +1194,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         syncPromptControlsFromProjectSettings()
         refreshPromptOutput()
+        refreshHtmlValidationUi()
         return page.first
     }
 
@@ -1520,7 +1555,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val app = card()
         app.addView(label("Aplikasi", 15, textPrimary, true))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.9.6")
+        infoRow(app, "Versi", "0.9.7")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2526,7 +2561,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 $overrideCss
             </style>
             <script id="danzku-project-settings" type="application/json">$settings</script>
-            <script>
+            <script id="danzku-project-runtime">
                 (function(){
                     var settings = $settings;
                     window.__DANZKU_PROJECT_SETTINGS__ = settings;
@@ -2566,7 +2601,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 ""
             )
             .replace(
-                Regex("""<script\b[^>]*>(?:(?!</script>).)*window.__DANZKU_PROJECT_SETTINGS__.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+                Regex("""<script\b[^>]*id=["']danzku-project-runtime["'][^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
                 ""
             )
         val headOpen = Regex("<head\\b[^>]*>", RegexOption.IGNORE_CASE)
@@ -2705,6 +2740,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             .coerceIn(0, getDurationSeconds() * 1000)
         previewIsPlaying = wasPlaying
         previewPageReady = false
+        previewRuntimeError = null
+        refreshHtmlValidationUi()
         previewStartPositionMs = positionMs
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewHandler.removeCallbacks(previewTicker)
@@ -2730,6 +2767,25 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                     updateTimelinePosition(restoredPosition)
                 }
                 applyProjectSettingsToPreview(restoredPosition / 1000.0)
+                preview.evaluateJavascript(
+                    "(function(){var s=!!document.getElementById('danzku-stage');var r=typeof window.renderAt==='function';return JSON.stringify({stage:s,renderAt:r});})();"
+                ) { raw ->
+                    try {
+                        val cleaned = raw?.trim()?.removeSurrounding(""")?.replace("\\"", """) ?: ""
+                        if (cleaned.startsWith("{")) {
+                            val obj = org.json.JSONObject(cleaned)
+                            val hasStage = obj.optBoolean("stage", false)
+                            val hasRenderAt = obj.optBoolean("renderAt", false)
+                            if (!hasStage || !hasRenderAt) {
+                                val missing = mutableListOf<String>()
+                                if (!hasStage) missing.add("elemen #danzku-stage tidak ditemukan di DOM")
+                                if (!hasRenderAt) missing.add("fungsi window.renderAt(timeSeconds) tidak aktif (kemungkinan syntax/runtime error di <script>)")
+                                previewRuntimeError = missing.joinToString("; ")
+                                refreshHtmlValidationUi()
+                            }
+                        }
+                    } catch (_: Throwable) { }
+                }
             }
         }
         preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
@@ -3041,6 +3097,11 @@ DETERMINISTIC ANIMATION RULES FOR VIDEO RENDERING
 5. requestAnimationFrame may be used for normal browser preview only; renderAt(timeSeconds) must synchronously reproduce the exact same visual frame whenever the same time is supplied.
 6. Make every important animated element derive its position, opacity, rotation, or scale from the supplied absolute time. Do not make the output depend on how quickly the phone captures frames.
 
+IMPORTANT REMINDERS — AVOID COMMON FAILURES
+- Keep all 3D/2D objects proportional, refined, and balanced; never use oversized, distorted, or colliding/overlapping shapes.
+- Do not let requestAnimationFrame conflict with the app's preview ticker; window.renderAt(timeSeconds) and the "danzku:frame" event must drive every visual change deterministically.
+- Ensure every <script> and <style> tag is properly closed and free of syntax/runtime errors so window.renderAt(timeSeconds) always executes cleanly.
+
 QUALITY RULES
 - Use responsive spacing and a clear hierarchy.
 - Maintain strong contrast and avoid tiny text.
@@ -3054,11 +3115,124 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
 """.trimIndent()
     }
 
+    private fun createValidationBanner(): Pair<LinearLayout, TextView> {
+        val banner = card().apply {
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(62, 22, 32))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.rgb(176, 68, 92))
+            }
+            visibility = View.GONE
+        }
+        banner.addView(label("HTML PERLU REVISI · ANIMASI BERISIKO TIDAK JALAN", 10, Color.rgb(255, 168, 184), true))
+        banner.addView(space(5))
+        val detail = label("", 11, Color.rgb(255, 228, 233), false)
+        banner.addView(detail)
+        banner.addView(space(9))
+        val copyErr = button("Salin error untuk revisi AI", true).apply {
+            textSize = 12f
+            setOnClickListener { copyValidationErrorForAi() }
+        }
+        banner.addView(copyErr, LinearLayout.LayoutParams(-1, dp(42)))
+        return banner to detail
+    }
+
+    private fun validateMotionHtml(rawHtml: String): List<String> {
+        val issues = mutableListOf<String>()
+        val trimmed = rawHtml.trim()
+        if (trimmed.isEmpty()) {
+            issues.add("Kode HTML masih kosong.")
+            return issues
+        }
+        val lower = trimmed.lowercase()
+        if (!lower.contains("<html") && !lower.contains("<body") && !lower.contains("<div") && !lower.contains("<svg") && !lower.contains("<canvas")) {
+            issues.add("Struktur tag HTML tidak ditemukan.")
+        }
+        if (!Regex("id\s*=\s*["']danzku-stage["']", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
+            issues.add("Wadah utama id="danzku-stage" belum ada.")
+        }
+        val settingsMatch = Regex(
+            "<script\b[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>(.*?)</script>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).find(trimmed)
+        if (settingsMatch == null) {
+            issues.add("Metadata <script id="danzku-project-settings" type="application/json"> belum ada.")
+        } else {
+            try {
+                val obj = org.json.JSONObject(settingsMatch.groupValues[1].trim())
+                if (obj.optString("schema") != "danzku-motion-project") {
+                    issues.add("Schema pada danzku-project-settings harus "danzku-motion-project".")
+                }
+            } catch (_: Throwable) {
+                issues.add("JSON di dalam danzku-project-settings tidak valid.")
+            }
+        }
+        val scriptOpens = Regex("<script\b", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val scriptCloses = Regex("</script>", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        if (scriptOpens != scriptCloses) {
+            issues.add("Tag <script> tidak seimbang (buka=$scriptOpens, tutup=$scriptCloses).")
+        }
+        val styleOpens = Regex("<style\b", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val styleCloses = Regex("</style>", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        if (styleOpens != styleCloses) {
+            issues.add("Tag <style> tidak seimbang (buka=$styleOpens, tutup=$styleCloses).")
+        }
+        val hasRenderAt = trimmed.contains("renderAt")
+        val hasFrameEvent = trimmed.contains("danzku:frame")
+        if (!hasRenderAt && !hasFrameEvent) {
+            issues.add("Fungsi window.renderAt(timeSeconds) atau listener "danzku:frame" tidak ditemukan; animasi tidak akan bergerak saat preview/ekspor.")
+        }
+        if (trimmed.contains("setInterval(")) {
+            issues.add("Terdeteksi setInterval(); gunakan renderAt(timeSeconds) deterministik agar animasi tidak patah/diam.")
+        }
+        previewRuntimeError?.takeIf { it.isNotBlank() }?.let { runtimeErr ->
+            issues.add(runtimeErr)
+        }
+        return issues
+    }
+
+    private fun refreshHtmlValidationUi() {
+        val raw = if (::editor.isInitialized) editor.text.toString() else ""
+        val issues = validateMotionHtml(raw)
+        val message = issues.mapIndexed { idx, item -> "${idx + 1}. $item" }.joinToString("\n")
+        if (::editorValidationBanner.isInitialized && ::editorValidationText.isInitialized) {
+            editorValidationBanner.visibility = if (issues.isEmpty()) View.GONE else View.VISIBLE
+            editorValidationText.text = message
+        }
+        if (::promptValidationBanner.isInitialized && ::promptValidationText.isInitialized) {
+            promptValidationBanner.visibility = if (issues.isEmpty()) View.GONE else View.VISIBLE
+            promptValidationText.text = message
+        }
+    }
+
+    private fun copyValidationErrorForAi() {
+        val raw = if (::editor.isInitialized) editor.text.toString() else ""
+        val issues = validateMotionHtml(raw)
+        if (issues.isEmpty()) {
+            toast("HTML sudah valid, tidak ada error")
+            return
+        }
+        val report = buildString {
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.9.7 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine()
+            appendLine("Daftar error / validasi:")
+            issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
+            appendLine()
+            appendLine("Syarat wajib:")
+            appendLine("- Sertakan id="danzku-stage" dan metadata <script type="application/json" id="danzku-project-settings">.")
+            appendLine("- Ekspos window.renderAt(timeSeconds) yang sinkron dan dengarkan event "danzku:frame".")
+            appendLine("- Pastikan tidak ada syntax/runtime JavaScript error dan semua tag tertutup rapi.")
+        }
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("DanzKu HTML Error", report))
+        toast("Error validasi disalin untuk revisi AI")
+    }
+
     private fun showLicenseNotice() {
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.9.6 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.9.7 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
