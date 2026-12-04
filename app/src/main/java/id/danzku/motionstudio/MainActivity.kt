@@ -233,7 +233,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         brand.addView(label("DANZKU", 10, cyan, true))
         brand.addView(label("Motion Studio", 20, textPrimary, true))
         topBar.addView(brand)
-        val version = label("v0.9.8", 10, textSecondary, true)
+        val version = label("v0.9.9", 10, textSecondary, true)
         topBar.addView(version)
         root.addView(topBar)
 
@@ -1605,7 +1605,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val app = card()
         app.addView(label("Aplikasi", 15, textPrimary, true))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.9.8")
+        infoRow(app, "Versi", "0.9.9")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2821,7 +2821,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                     "(function(){var s=!!document.getElementById('danzku-stage');var r=typeof window.renderAt==='function';return JSON.stringify({stage:s,renderAt:r});})();"
                 ) { raw ->
                     try {
-                        val cleaned = raw?.trim()?.removeSurrounding("\"")?.replace("\\"", "\"") ?: ""
+                        val cleaned = if (!raw.isNullOrBlank() && raw != "null") org.json.JSONArray("[" + raw + "]").optString(0, "") else ""
                         if (cleaned.startsWith("{")) {
                             val obj = org.json.JSONObject(cleaned)
                             val hasStage = obj.optBoolean("stage", false)
@@ -3263,7 +3263,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.9.8 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.9.9 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -3282,7 +3282,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.9.8 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.9.9 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
