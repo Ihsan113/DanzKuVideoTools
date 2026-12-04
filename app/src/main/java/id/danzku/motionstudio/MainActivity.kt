@@ -111,6 +111,7 @@ class MainActivity : Activity() {
     private var selectedPromptTemplate = "Motion graphics modern"
     private val previewHandler = Handler(Looper.getMainLooper())
     private var previewIsPlaying = false
+    private var previewPageReady = false
     private var previewWasPlayingBeforeScrub = false
     private var previewStartRealtimeMs = 0L
     private var previewStartPositionMs = 0
@@ -1855,10 +1856,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         previewStartPositionMs = positionMs.coerceIn(0, durationMs)
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewIsPlaying = true
-        seekPreviewAnimation(previewStartPositionMs / 1000.0, resume = true)
         if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Pause"
         updateTimelinePosition(previewStartPositionMs)
         previewHandler.removeCallbacks(previewTicker)
+        if (!previewPageReady) return
+        seekPreviewAnimation(previewStartPositionMs / 1000.0, resume = true)
         previewHandler.post(previewTicker)
     }
 
@@ -1871,7 +1873,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         previewHandler.removeCallbacks(previewTicker)
         val durationMs = getDurationSeconds() * 1000
         val safePosition = positionMs.coerceIn(0, durationMs)
-        seekPreviewAnimation(safePosition / 1000.0, resume = false)
+        if (previewPageReady) seekPreviewAnimation(safePosition / 1000.0, resume = false)
         previewStartPositionMs = safePosition
         updateTimelinePosition(safePosition)
         if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
@@ -1884,6 +1886,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     private fun currentPreviewPositionMs(): Int {
         if (!::timeline.isInitialized) return 0
         val durationMs = getDurationSeconds() * 1000
+        if (!previewPageReady) {
+            return if (previewIsPlaying) previewStartPositionMs.coerceIn(0, durationMs)
+            else durationMs * timeline.progress / timeline.max.coerceAtLeast(1)
+        }
         if (!previewIsPlaying) {
             return durationMs * timeline.progress / timeline.max.coerceAtLeast(1)
         }
@@ -1900,7 +1906,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     }
 
     private fun seekPreviewAnimation(timeSeconds: Double, resume: Boolean = false) {
-        if (!::preview.isInitialized) return
+        if (!::preview.isInitialized || !previewPageReady) return
         val safeTime = timeSeconds.coerceAtLeast(0.0)
         val speed = try { getPlaybackSpeed() } catch (_: Throwable) { projectSettings.playbackSpeed }
         val timeJson = java.lang.Double.toString(safeTime * speed)
@@ -1935,7 +1941,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
     }
 
     private fun dispatchPreviewFrame(timeSeconds: Double) {
-        if (!::preview.isInitialized || !previewIsPlaying) return
+        if (!::preview.isInitialized || !previewPageReady || !previewIsPlaying) return
         val speed = try { getPlaybackSpeed() } catch (_: Throwable) { projectSettings.playbackSpeed }
         val animationTime = java.lang.Double.toString(timeSeconds.coerceAtLeast(0.0) * speed)
         preview.evaluateJavascript(
@@ -2599,21 +2605,28 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val wasPlaying = resumePlayback ?: previewIsPlaying
         val positionMs = (restorePositionMs ?: if (::timeline.isInitialized) currentPreviewPositionMs() else 0)
             .coerceIn(0, getDurationSeconds() * 1000)
-        previewIsPlaying = false
+        previewIsPlaying = wasPlaying
+        previewPageReady = false
+        previewStartPositionMs = positionMs
+        previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewHandler.removeCallbacks(previewTicker)
-        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
+        if (::previewPlayPauseButton.isInitialized) {
+            previewPlayPauseButton.text = if (wasPlaying) "Pause" else "Play"
+        }
         saveProjectSettings()
         val html = injectProjectSettingsIntoHtml(rawHtml)
         prefs.edit().putString("html", rawHtml).apply()
         preview.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (wasPlaying) {
-                    startPreviewPlayback(positionMs)
+                previewPageReady = true
+                if (previewIsPlaying) {
+                    startPreviewPlayback(previewStartPositionMs)
                 } else {
-                    seekPreviewAnimation(positionMs / 1000.0, resume = false)
-                    updateTimelinePosition(positionMs)
+                    val restoredPosition = currentPreviewPositionMs()
+                    seekPreviewAnimation(restoredPosition / 1000.0, resume = false)
+                    updateTimelinePosition(restoredPosition)
                 }
-                applyProjectSettingsToPreview(positionMs / 1000.0)
+                applyProjectSettingsToPreview(previewStartPositionMs / 1000.0)
             }
         }
         preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
