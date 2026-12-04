@@ -124,26 +124,19 @@ internal class WebViewImageReaderCapture(
                     setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                     setDimAmount(0f)
                     clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    decorView.setBackgroundColor(Color.TRANSPARENT)
                 }
-                dialog.show()
-                dialog.window?.setLayout(width, height)
-                dialog.window?.decorView?.setBackgroundColor(Color.TRANSPARENT)
-                val windowFlags = dialog.window?.attributes?.flags ?: 0
-                val hardwareFlagEnabled =
-                    (windowFlags and WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0
-                if (!view.isHardwareAccelerated) {
-                    throw IllegalStateException(
-                        "WebView software capture tidak memperoleh hardware acceleration" +
-                            " · windowFlag=$hardwareFlagEnabled" +
-                            " · attached=${view.isAttachedToWindow}" +
-                            " · display=${display.display.name}"
-                    )
-                }
-                view.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+
+                // Match the SurfaceTexture capture path: do not inspect GPU state
+                // until the WebView is actually attached and has completed layout.
+                PresentationWebViewLifecycle.showAndAwaitHardwareAcceleration(
+                    presentation = dialog,
+                    webView = view,
+                    width = width,
+                    height = height,
+                    operation = "GPU WebView ImageReader",
+                    displayName = display.display.name
                 )
-                view.layout(0, 0, width, height)
             }
         } catch (error: Throwable) {
             release()
