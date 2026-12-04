@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -12,8 +14,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.webkit.WebChromeClient
@@ -67,6 +74,27 @@ class MainActivity : Activity() {
     private lateinit var projectsContainer: LinearLayout
     private lateinit var timeline: android.widget.SeekBar
     private lateinit var timelineLabel: TextView
+    private lateinit var previewPlayPauseButton: Button
+    private val previewHandler = Handler(Looper.getMainLooper())
+    private var previewIsPlaying = false
+    private var previewWasPlayingBeforeScrub = false
+    private var previewStartRealtimeMs = 0L
+    private var previewStartPositionMs = 0
+    private val previewTicker = object : Runnable {
+        override fun run() {
+            if (!previewIsPlaying || !::timeline.isInitialized) return
+            val durationMs = getDurationSeconds() * 1000
+            val elapsed = (SystemClock.elapsedRealtime() - previewStartRealtimeMs).toInt()
+            val position = (previewStartPositionMs + elapsed).coerceAtMost(durationMs)
+            updateTimelinePosition(position)
+            if (position >= durationMs) {
+                pausePreviewAt(position)
+            } else {
+                previewHandler.postDelayed(this, 40L)
+            }
+        }
+    }
+    private val presetTiles = mutableMapOf<String, MutableList<View>>()
     private val pages = linkedMapOf<String, View>()
     private val navItems = mutableMapOf<String, LinearLayout>()
     private var activeTab = "home"
@@ -143,7 +171,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         brand.addView(label("DANZKU", 10, cyan, true))
         brand.addView(label("Motion Studio", 20, textPrimary, true))
         topBar.addView(brand)
-        val version = label("v0.6.0", 10, textSecondary, true)
+        val version = label("v0.7.0", 10, textSecondary, true)
         topBar.addView(version)
         root.addView(topBar)
 
@@ -622,7 +650,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val app = card()
         app.addView(label("Aplikasi", 15, textPrimary, true))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.6.0")
+        infoRow(app, "Versi", "0.7.0")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -1267,7 +1295,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.6.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.7.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
