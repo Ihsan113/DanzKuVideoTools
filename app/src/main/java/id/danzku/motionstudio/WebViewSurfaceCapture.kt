@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -50,6 +51,7 @@ internal class WebViewSurfaceCapture(
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
     private var webView: WebView? = null
+    private var consecutiveTimeouts = 0
 
     private data class PendingFrame(
         val id: Long,
@@ -61,7 +63,10 @@ internal class WebViewSurfaceCapture(
         var surfaceSerialBeforeRequest: Long = -1L,
         var surfaceReadyAtNs: Long = 0L,
         var surfaceBufferUpdated: Boolean = false,
-        var surfaceSerialAfterCapture: Long = -1L
+        var surfaceSerialAfterCapture: Long = -1L,
+        var hasRenderAt: Boolean = false,
+        var cssAnimationCount: Int = 0,
+        var hasFrameListeners: Boolean = false
     ) {
         fun metrics(): SurfaceCaptureMetrics {
             val js = jsReadyAtNs.takeIf { it > 0L } ?: startedAtNs
@@ -78,8 +83,8 @@ internal class WebViewSurfaceCapture(
         }
     }
 
-    private val bridge = RenderBridge { requestId, error ->
-        mainHandler.post { onFrameReady(requestId, error) }
+    private val bridge = RenderBridge { requestId, error, hasRenderAt, _, cssAnimationCount, hasFrameListeners ->
+        mainHandler.post { onFrameReady(requestId, error, hasRenderAt, cssAnimationCount, hasFrameListeners) }
     }
 
     init {
@@ -123,9 +128,13 @@ internal class WebViewSurfaceCapture(
                 exportWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
 
                 val activeWebView = WebView(context).apply {
+                    setBackgroundColor(Color.TRANSPARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    setBackgroundColor(Color.TRANSPARENT)
+                    settings.loadsImagesAutomatically = true
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = false
+                    webChromeClient = WebChromeClient()
                     addJavascriptInterface(bridge, BRIDGE_NAME)
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -212,65 +221,19 @@ internal class WebViewSurfaceCapture(
 
     /**
      * Applies one absolute animation timestamp and waits for Chromium's visual
-     * state commit. A newer VirtualDisplay buffer is awaited only briefly:
-     * unchanged frames reuse the last acquired SurfaceTexture image.
+     * state commit and corresponding SurfaceTexture buffer without causing micro-stutter.
      */
     fun captureFrame(
         timeSeconds: Double,
         timeoutSeconds: Long = 20L,
-        frameWaitTimeoutMs: Long = 120L
+        frameIndex: Int = 0,
+        frameWaitTimeoutMs: Long? = null
     ): SurfaceCaptureMetrics {
         require(timeSeconds.isFinite() && timeSeconds >= 0.0) { "Waktu frame tidak valid" }
         val frame = PendingFrame(requestIds.incrementAndGet())
         check(pending.compareAndSet(null, frame)) { "GPU WebView masih menyiapkan frame sebelumnya" }
 
-        val timeLiteral = java.lang.Double.toString(timeSeconds)
-        val script = """
-            (function(t, id) {
-              try {
-                window.__DANZKU_EXPORT_CAPTURE__ = true;
-                if (typeof window.pauseDanzkuPreview === 'function') {
-                  window.pauseDanzkuPreview();
-                }
-                window.__DANZKU_RENDER_TIME__ = t;
-                if (document.getAnimations) {
-                  document.getAnimations({subtree:true}).forEach(function(animation) {
-                    animation.pause();
-                    animation.currentTime = t * 1000;
-                  });
-                }
-                var originalRenderAt = typeof window.renderAt === 'function' ? window.renderAt : null;
-                var renderAtCalled = false;
-                var renderAtError = null;
-                if (originalRenderAt) {
-                  window.renderAt = function(frameTime) {
-                    renderAtCalled = true;
-                    try {
-                      return originalRenderAt.call(window, frameTime);
-                    } catch (renderError) {
-                      renderAtError = renderError;
-                      throw renderError;
-                    }
-                  };
-                }
-                try {
-                  window.dispatchEvent(new CustomEvent('danzku:frame', {
-                    detail: {time: t}
-                  }));
-                  if (originalRenderAt && !renderAtCalled) {
-                    originalRenderAt.call(window, t);
-                  }
-                  if (renderAtError) throw renderAtError;
-                } finally {
-                  if (originalRenderAt) window.renderAt = originalRenderAt;
-                }
-                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, null);
-              } catch (error) {
-                var message = error && (error.stack || error.message) ? (error.stack || error.message) : String(error);
-                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, message);
-              }
-            })($timeLiteral, ${frame.id});
-        """.trimIndent()
+        val script = HtmlFrameSyncScript.buildApplyTimeScript(timeSeconds, frame.id)
 
         mainHandler.post {
             if (pending.get() === frame) {
@@ -295,16 +258,32 @@ internal class WebViewSurfaceCapture(
             if (frame.surfaceSerialBeforeRequest < 0L) {
                 throw IllegalStateException("Nomor frame SurfaceTexture sebelum render tidak tersedia")
             }
-            // A VirtualDisplay may emit no new buffer when the requested visual is
-            // identical to the previous one. Wait briefly for changed content, then
-            // let EGL reuse its last acquired texture instead of stalling the export.
+
+            val hasAnimationDriver = frame.hasRenderAt || frame.hasFrameListeners || frame.cssAnimationCount > 0
+            val pixelCount = width.toLong() * height.toLong()
+            val activeTimeoutMs = when {
+                pixelCount >= 8_294_400L -> 3_000L
+                pixelCount >= 2_073_600L -> 1_500L
+                else -> 800L
+            }
+            val effectiveWaitMs = (frameWaitTimeoutMs ?: when {
+                frameIndex == 0 -> activeTimeoutMs
+                hasAnimationDriver && consecutiveTimeouts < 3 -> activeTimeoutMs
+                else -> 200L
+            }).coerceAtMost(TimeUnit.SECONDS.toMillis(timeoutSeconds))
+
             val frameArrived = awaitFrameAfter(
                 frame.surfaceSerialBeforeRequest,
-                frameWaitTimeoutMs
+                effectiveWaitMs
             )
             frame.surfaceSerialAfterCapture = currentFrameSerial()
             frame.surfaceBufferUpdated =
                 frameArrived || frame.surfaceSerialAfterCapture > frame.surfaceSerialBeforeRequest
+            if (frame.surfaceBufferUpdated) {
+                consecutiveTimeouts = 0
+            } else {
+                consecutiveTimeouts++
+            }
             frame.surfaceReadyAtNs = System.nanoTime()
             return frame.metrics()
         } finally {
@@ -318,10 +297,7 @@ internal class WebViewSurfaceCapture(
                 val view = webView
                 if (view != null) {
                     try {
-                        view.evaluateJavascript(
-                            "(function(){window.__DANZKU_EXPORT_CAPTURE__=false;if(typeof window.resumeDanzkuPreview==='function'){window.resumeDanzkuPreview();}})();",
-                            null
-                        )
+                        view.evaluateJavascript(HtmlFrameSyncScript.buildResumePreviewScript(), null)
                     } catch (_: Throwable) { }
                     try { view.stopLoading() } catch (_: Throwable) { }
                     try { view.removeJavascriptInterface(BRIDGE_NAME) } catch (_: Throwable) { }
@@ -339,11 +315,20 @@ internal class WebViewSurfaceCapture(
         }
     }
 
-    private fun onFrameReady(requestId: Long, message: String?) {
+    private fun onFrameReady(
+        requestId: Long,
+        message: String?,
+        hasRenderAt: Boolean,
+        cssAnimationCount: Int,
+        hasFrameListeners: Boolean
+    ) {
         val frame = pending.get() ?: return
         if (frame.id != requestId) return
 
         frame.jsReadyAtNs = System.nanoTime()
+        frame.hasRenderAt = hasRenderAt
+        frame.cssAnimationCount = cssAnimationCount
+        frame.hasFrameListeners = hasFrameListeners
         if (!message.isNullOrBlank()) {
             finish(frame, IllegalStateException("JavaScript GPU render gagal: " + message.take(500)))
             return
@@ -412,11 +397,18 @@ internal class WebViewSurfaceCapture(
     }
 
     private class RenderBridge(
-        private val onReady: (Long, String?) -> Unit
+        private val onReady: (Long, String?, Boolean, Boolean, Int, Boolean) -> Unit
     ) {
         @JavascriptInterface
-        fun onFrameReady(requestId: Long, error: String?) {
-            onReady(requestId, error)
+        fun onFrameReady(
+            requestId: Long,
+            error: String?,
+            hasRenderAt: Boolean,
+            renderAtCalled: Boolean,
+            cssAnimationCount: Int,
+            hasFrameListeners: Boolean
+        ) {
+            onReady(requestId, error, hasRenderAt, renderAtCalled, cssAnimationCount, hasFrameListeners)
         }
     }
 

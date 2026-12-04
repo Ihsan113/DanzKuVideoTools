@@ -29,10 +29,84 @@ internal data class FrameCaptureMetrics(
     val totalMs: Double
 )
 
+internal object HtmlFrameSyncScript {
+    fun buildApplyTimeScript(timeSeconds: Double, requestId: Long): String {
+        val timeLiteral = java.lang.Double.toString(timeSeconds)
+        return """
+            (function(t, id) {
+              try {
+                window.__DANZKU_EXPORT_CAPTURE__ = true;
+                if (typeof window.pauseDanzkuPreview === 'function') {
+                  window.pauseDanzkuPreview();
+                }
+                window.__DANZKU_RENDER_TIME__ = t;
+                var cssAnimations = document.getAnimations
+                  ? document.getAnimations({subtree:true}) : [];
+                var hasRenderAt = typeof window.renderAt === 'function';
+                var hasFrameListeners = (window.__DANZKU_FRAME_LISTENER_COUNT__ || 0) > 0;
+                if ((hasRenderAt || hasFrameListeners) && !window.__DANZKU_RAF_PAUSED__ &&
+                    typeof window.requestAnimationFrame === 'function') {
+                  window.__DANZKU_RAF_PAUSED__ = true;
+                  var nativeRaf = window.requestAnimationFrame;
+                  window.requestAnimationFrame = function(cb) {
+                    if (window.__DANZKU_EXPORT_CAPTURE__) return 0;
+                    return nativeRaf.call(window, cb);
+                  };
+                }
+                cssAnimations.forEach(function(animation) {
+                  animation.pause();
+                  animation.currentTime = t * 1000;
+                });
+                var originalRenderAt = hasRenderAt ? window.renderAt : null;
+                var renderAtCalled = false;
+                var renderAtError = null;
+                if (originalRenderAt) {
+                  window.renderAt = function(frameTime) {
+                    renderAtCalled = true;
+                    try {
+                      return originalRenderAt.call(window, frameTime);
+                    } catch (renderError) {
+                      renderAtError = renderError;
+                      throw renderError;
+                    }
+                  };
+                }
+                try {
+                  window.dispatchEvent(new CustomEvent('danzku:frame', {
+                    detail: {time: t}
+                  }));
+                  if (originalRenderAt && !renderAtCalled) {
+                    renderAtCalled = true;
+                    originalRenderAt.call(window, t);
+                  }
+                  if (renderAtError) throw renderAtError;
+                } finally {
+                  if (originalRenderAt) window.renderAt = originalRenderAt;
+                }
+                window.__DANZKU_NATIVE_RENDER__.onFrameReady(
+                  id, null, hasRenderAt, renderAtCalled, cssAnimations.length, hasFrameListeners
+                );
+              } catch (error) {
+                var message = error && (error.stack || error.message)
+                  ? (error.stack || error.message) : String(error);
+                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, message, false, false, 0, false);
+              }
+            })($timeLiteral, $requestId);
+        """.trimIndent()
+    }
+
+    fun buildResumePreviewScript(): String =
+        "(function(){window.__DANZKU_EXPORT_CAPTURE__=false;if(typeof window.resumeDanzkuPreview==='function'){window.resumeDanzkuPreview();}})();"
+}
+
 internal class WebViewFrameCapture(private val webView: WebView) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val requestIds = AtomicLong(0L)
     private val pending = AtomicReference<PendingFrame?>(null)
+    @Volatile
+    private var targetWidth = 0
+    @Volatile
+    private var targetHeight = 0
 
     private data class PendingFrame(
         val id: Long,
@@ -57,7 +131,7 @@ internal class WebViewFrameCapture(private val webView: WebView) {
         }
     }
 
-    private val bridge = RenderBridge { requestId, error ->
+    private val bridge = RenderBridge { requestId, error, _, _, _, _ ->
         mainHandler.post { onFrameReady(requestId, error) }
     }
 
@@ -103,26 +177,22 @@ internal class WebViewFrameCapture(private val webView: WebView) {
 
     fun resize(width: Int, height: Int): Pair<Int, Int> {
         require(width > 0 && height > 0) { "Ukuran WebView tidak valid" }
+        targetWidth = width
+        targetHeight = height
         val oldSize = AtomicReference<Pair<Int, Int>?>(null)
         runOnMainBlocking("Mengatur ukuran kanvas HTML") {
             oldSize.set(webView.width.coerceAtLeast(1) to webView.height.coerceAtLeast(1))
-            webView.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            )
-            webView.layout(0, 0, width, height)
+            applyWebViewSize(width, height)
         }
         return oldSize.get() ?: throw IllegalStateException("Ukuran WebView sebelumnya tidak tersedia")
     }
 
     fun restoreSize(width: Int, height: Int) {
+        targetWidth = 0
+        targetHeight = 0
         if (width <= 0 || height <= 0) return
         runOnMainBlocking("Memulihkan ukuran pratinjau") {
-            webView.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            )
-            webView.layout(0, 0, width, height)
+            applyWebViewSize(width, height)
         }
     }
 
@@ -135,57 +205,18 @@ internal class WebViewFrameCapture(private val webView: WebView) {
         val frame = PendingFrame(requestIds.incrementAndGet(), bitmap)
         check(pending.compareAndSet(null, frame)) { "Pengambilan frame WebView masih berlangsung" }
 
-        val timeLiteral = java.lang.Double.toString(timeSeconds)
-        val script = """
-            (function(t, id) {
-              try {
-                window.__DANZKU_EXPORT_CAPTURE__ = true;
-                if (typeof window.pauseDanzkuPreview === 'function') {
-                  window.pauseDanzkuPreview();
-                }
-                window.__DANZKU_RENDER_TIME__ = t;
-                if (document.getAnimations) {
-                  document.getAnimations({subtree:true}).forEach(function(animation) {
-                    animation.pause();
-                    animation.currentTime = t * 1000;
-                  });
-                }
-                var originalRenderAt = typeof window.renderAt === 'function' ? window.renderAt : null;
-                var renderAtCalled = false;
-                var renderAtError = null;
-                if (originalRenderAt) {
-                  window.renderAt = function(frameTime) {
-                    renderAtCalled = true;
-                    try {
-                      return originalRenderAt.call(window, frameTime);
-                    } catch (renderError) {
-                      renderAtError = renderError;
-                      throw renderError;
-                    }
-                  };
-                }
-                try {
-                  window.dispatchEvent(new CustomEvent('danzku:frame', {
-                    detail: {time: t}
-                  }));
-                  if (originalRenderAt && !renderAtCalled) {
-                    originalRenderAt.call(window, t);
-                  }
-                  if (renderAtError) throw renderAtError;
-                } finally {
-                  if (originalRenderAt) window.renderAt = originalRenderAt;
-                }
-                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, null);
-              } catch (error) {
-                var message = error && (error.stack || error.message) ? (error.stack || error.message) : String(error);
-                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, message);
-              }
-            })($timeLiteral, ${frame.id});
-        """.trimIndent()
+        val script = HtmlFrameSyncScript.buildApplyTimeScript(timeSeconds, frame.id)
 
         mainHandler.post {
             if (pending.get() === frame) {
                 try {
+                    val expectedW = targetWidth
+                    val expectedH = targetHeight
+                    if (expectedW > 0 && expectedH > 0 &&
+                        (webView.width != expectedW || webView.height != expectedH)
+                    ) {
+                        applyWebViewSize(expectedW, expectedH)
+                    }
                     webView.evaluateJavascript(script, null)
                 } catch (error: Throwable) {
                     finish(frame, IllegalStateException("Gagal mengatur waktu animasi HTML", error))
@@ -204,15 +235,20 @@ internal class WebViewFrameCapture(private val webView: WebView) {
     fun release() {
         try {
             runOnMainBlocking("Melepas jembatan render HTML") {
-                webView.evaluateJavascript(
-                    "(function(){window.__DANZKU_EXPORT_CAPTURE__=false;if(typeof window.resumeDanzkuPreview==='function'){window.resumeDanzkuPreview();}})();",
-                    null
-                )
+                webView.evaluateJavascript(HtmlFrameSyncScript.buildResumePreviewScript(), null)
                 webView.removeJavascriptInterface(BRIDGE_NAME)
             }
         } catch (_: Throwable) {
             // Cleanup must not mask the original render failure.
         }
+    }
+
+    private fun applyWebViewSize(width: Int, height: Int) {
+        webView.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        )
+        webView.layout(0, 0, width, height)
     }
 
     private fun onFrameReady(requestId: Long, message: String?) {
@@ -231,6 +267,13 @@ internal class WebViewFrameCapture(private val webView: WebView) {
                     if (pending.get() !== frame) return
                     frame.visualReadyAtNs = System.nanoTime()
                     try {
+                        val expectedW = targetWidth
+                        val expectedH = targetHeight
+                        if (expectedW > 0 && expectedH > 0 &&
+                            (webView.width != expectedW || webView.height != expectedH)
+                        ) {
+                            applyWebViewSize(expectedW, expectedH)
+                        }
                         val canvas = Canvas(frame.bitmap)
                         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                         webView.draw(canvas)
@@ -276,11 +319,18 @@ internal class WebViewFrameCapture(private val webView: WebView) {
     }
 
     internal class RenderBridge(
-        private val onReady: (Long, String?) -> Unit
+        private val onReady: (Long, String?, Boolean, Boolean, Int, Boolean) -> Unit
     ) {
         @JavascriptInterface
-        fun onFrameReady(requestId: Long, error: String?) {
-            onReady(requestId, error)
+        fun onFrameReady(
+            requestId: Long,
+            error: String?,
+            hasRenderAt: Boolean,
+            renderAtCalled: Boolean,
+            cssAnimationCount: Int,
+            hasFrameListeners: Boolean
+        ) {
+            onReady(requestId, error, hasRenderAt, renderAtCalled, cssAnimationCount, hasFrameListeners)
         }
     }
 

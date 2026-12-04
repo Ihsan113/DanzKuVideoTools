@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -38,7 +39,8 @@ internal data class ImageReaderCaptureMetrics(
     val imageBufferUpdated: Boolean? = null,
     val hasRenderAt: Boolean? = null,
     val renderAtCalled: Boolean? = null,
-    val cssAnimationCount: Int = -1
+    val cssAnimationCount: Int = -1,
+    val hasFrameListeners: Boolean? = null
 )
 
 /**
@@ -67,6 +69,7 @@ internal class WebViewImageReaderCapture(
     private var latestImage: Image? = null
     private var readerError: Throwable? = null
     private var paddedBuffer: ByteBuffer? = null
+    private var consecutiveTimeouts = 0
 
     private data class PendingFrame(
         val id: Long,
@@ -78,12 +81,13 @@ internal class WebViewImageReaderCapture(
         var serialBeforeRequest: Long = -1L,
         var hasRenderAt: Boolean = false,
         var renderAtCalled: Boolean = false,
-        var cssAnimationCount: Int = 0
+        var cssAnimationCount: Int = 0,
+        var hasFrameListeners: Boolean = false
     )
 
-    private val bridge = RenderBridge { id, error, hasRenderAt, renderAtCalled, cssAnimationCount ->
+    private val bridge = RenderBridge { id, error, hasRenderAt, renderAtCalled, cssAnimationCount, hasFrameListeners ->
         mainHandler.post {
-            onFrameReady(id, error, hasRenderAt, renderAtCalled, cssAnimationCount)
+            onFrameReady(id, error, hasRenderAt, renderAtCalled, cssAnimationCount, hasFrameListeners)
         }
     }
 
@@ -92,7 +96,8 @@ internal class WebViewImageReaderCapture(
         try {
             imageThread.start()
             imageHandler = Handler(imageThread.looper)
-            val activeReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            // Triple-buffer ImageReader so VirtualDisplay/SurfaceFlinger never starves on 4K frames.
+            val activeReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
             reader = activeReader
             activeReader.setOnImageAvailableListener({ source -> onImageAvailable(source) }, imageHandler)
             var activePresentation: Presentation? = null
@@ -127,9 +132,13 @@ internal class WebViewImageReaderCapture(
                 exportWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
 
                 val view = WebView(context).apply {
+                    setBackgroundColor(Color.TRANSPARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    setBackgroundColor(Color.TRANSPARENT)
+                    settings.loadsImagesAutomatically = true
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = false
+                    webChromeClient = WebChromeClient()
                     addJavascriptInterface(bridge, BRIDGE_NAME)
                 }
                 activeWebView = view
@@ -202,63 +211,35 @@ internal class WebViewImageReaderCapture(
                     imageSerialBeforeHtml + " · latest=" + imageSerial
             )
         }
+        drainLatestImage()
     }
 
-    fun captureFrame(timeSeconds: Double, bitmap: Bitmap, timeoutSeconds: Long = 20L): ImageReaderCaptureMetrics {
+    fun captureFrame(
+        timeSeconds: Double,
+        bitmap: Bitmap,
+        timeoutSeconds: Long = 20L,
+        frameIndex: Int = 0
+    ): ImageReaderCaptureMetrics {
         require(timeSeconds.isFinite() && timeSeconds >= 0.0) { "Waktu frame tidak valid" }
         require(bitmap.width == width && bitmap.height == height) { "Ukuran Bitmap tujuan tidak cocok" }
         check(!released.get()) { "GPU ImageReader sudah dilepas" }
         val frame = PendingFrame(requestIds.incrementAndGet())
         check(pending.compareAndSet(null, frame)) { "GPU ImageReader masih menyiapkan frame sebelumnya" }
-        imageLock.withLock { readerError = null }
 
-        val timeLiteral = java.lang.Double.toString(timeSeconds)
-        val script = """
-            (function(t, id) {
-              try {
-                window.__DANZKU_EXPORT_CAPTURE__ = true;
-                if (typeof window.pauseDanzkuPreview === 'function') window.pauseDanzkuPreview();
-                window.__DANZKU_RENDER_TIME__ = t;
-                var cssAnimations = document.getAnimations
-                  ? document.getAnimations({subtree:true}) : [];
-                var hasRenderAt = typeof window.renderAt === 'function';
-                cssAnimations.forEach(function(a) {
-                  a.pause();
-                  a.currentTime = t * 1000;
-                });
-                var originalRenderAt = hasRenderAt ? window.renderAt : null;
-                var renderAtCalled = false, renderAtError = null;
-                if (originalRenderAt) window.renderAt = function(frameTime) {
-                  renderAtCalled = true;
-                  try { return originalRenderAt.call(window, frameTime); }
-                  catch (e) { renderAtError = e; throw e; }
-                };
-                try {
-                  window.dispatchEvent(new CustomEvent('danzku:frame', {detail:{time:t}}));
-                  if (originalRenderAt && !renderAtCalled) {
-                    renderAtCalled = true;
-                    originalRenderAt.call(window, t);
-                  }
-                  if (renderAtError) throw renderAtError;
-                } finally { if (originalRenderAt) window.renderAt = originalRenderAt; }
-                window.__DANZKU_NATIVE_RENDER__.onFrameReady(
-                  id, null, hasRenderAt, renderAtCalled, cssAnimations.length
-                );
-              } catch (e) {
-                var message = e && (e.stack || e.message) ? (e.stack || e.message) : String(e);
-                window.__DANZKU_NATIVE_RENDER__.onFrameReady(id, message, false, false, 0);
-              }
-            })(TIME_VALUE, FRAME_ID);
-        """.trimIndent().replace("TIME_VALUE", timeLiteral).replace("FRAME_ID", frame.id.toString())
+        val script = HtmlFrameSyncScript.buildApplyTimeScript(timeSeconds, frame.id)
 
         try {
             mainHandler.post {
                 if (pending.get() === frame) {
                     try {
                         val view = webView ?: throw IllegalStateException("GPU WebView sudah dilepas")
-                        // Snapshot before mutating the page: the matching ImageReader buffer
-                        // can arrive before visual-state completion and must not be skipped.
-                        imageLock.withLock { frame.serialBeforeRequest = imageSerial }
+                        // Drain any pre-request buffer and snapshot serial atomically before mutating the page.
+                        imageLock.withLock {
+                            readerError = null
+                            try { latestImage?.close() } catch (_: Throwable) { }
+                            latestImage = null
+                            frame.serialBeforeRequest = imageSerial
+                        }
                         view.evaluateJavascript(script, null)
                     } catch (error: Throwable) {
                         finish(frame, IllegalStateException("Gagal mengatur waktu animasi GPU software", error))
@@ -272,17 +253,26 @@ internal class WebViewImageReaderCapture(
             if (frame.serialBeforeRequest < 0L) throw IllegalStateException("Serial ImageReader sebelum render tidak tersedia")
 
             val waitStart = System.nanoTime()
-            // ImageReader can legitimately emit no new image for an unchanged frame.
-            // Reuse the last Bitmap in that case instead of stalling software export.
-            val hasAnimationDriver = frame.hasRenderAt || frame.cssAnimationCount > 0
+            val hasAnimationDriver = frame.hasRenderAt || frame.hasFrameListeners || frame.cssAnimationCount > 0
             val pixelCount = width.toLong() * height.toLong()
+            val activeTimeoutMs = when {
+                pixelCount >= 8_294_400L -> 3_500L
+                pixelCount >= 2_073_600L -> 1_800L
+                else -> 1_000L
+            }
+            // Give frame 0 and active animated scenes generous time to finish 4K/2K GPU
+            // rasterization; only fall back to the short static wait after consecutive unchanged frames.
             val imageWaitTimeoutMs = when {
-                !hasAnimationDriver -> 120L
-                pixelCount >= 8_294_400L -> 900L
-                pixelCount >= 2_073_600L -> 600L
-                else -> 350L
+                frameIndex == 0 -> activeTimeoutMs
+                hasAnimationDriver && consecutiveTimeouts < 3 -> activeTimeoutMs
+                else -> 250L
             }.coerceAtMost(TimeUnit.SECONDS.toMillis(timeoutSeconds))
             val image = awaitImageAfter(frame.serialBeforeRequest, imageWaitTimeoutMs)
+            if (image != null) {
+                consecutiveTimeouts = 0
+            } else {
+                consecutiveTimeouts++
+            }
             val imageWaitMs = (System.nanoTime() - waitStart) / 1_000_000.0
             val copyStart = System.nanoTime()
             val copyMs = if (image != null) {
@@ -303,7 +293,8 @@ internal class WebViewImageReaderCapture(
                 imageBufferUpdated = image != null,
                 hasRenderAt = frame.hasRenderAt,
                 renderAtCalled = frame.renderAtCalled,
-                cssAnimationCount = frame.cssAnimationCount
+                cssAnimationCount = frame.cssAnimationCount,
+                hasFrameListeners = frame.hasFrameListeners
             )
         } finally {
             pending.compareAndSet(frame, null)
@@ -338,6 +329,14 @@ internal class WebViewImageReaderCapture(
         } finally {
             try { reader?.close() } catch (_: Throwable) { }
             try { if (imageThread.isAlive) imageThread.quitSafely() } catch (_: Throwable) { }
+        }
+    }
+
+    private fun drainLatestImage() {
+        imageLock.withLock {
+            readerError = null
+            try { latestImage?.close() } catch (_: Throwable) { }
+            latestImage = null
         }
     }
 
@@ -378,7 +377,7 @@ internal class WebViewImageReaderCapture(
             while (imageSerial <= serial) {
                 readerError?.let { throw IllegalStateException("ImageReader gagal menerima frame GPU", it) }
                 val remaining = deadline - System.nanoTime()
-                if (remaining <= 0L) break
+                if (remaining <= 0L) return@withLock null
                 imageAvailable.awaitNanos(remaining)
             }
             readerError?.let { throw IllegalStateException("ImageReader gagal menerima frame GPU", it) }
@@ -403,9 +402,7 @@ internal class WebViewImageReaderCapture(
             throw IllegalStateException("Stride ImageReader tidak valid")
         }
 
-        // ImageReader RGBA bytes, read as a native little-endian Int, already match
-        // Android's Bitmap.copyPixelsFromBuffer packing for ARGB_8888:
-        // A<<24 | B<<16 | G<<8 | R. Do not swap red/blue here.
+        // ImageReader RGBA bytes match Android's Bitmap.copyPixelsFromBuffer packing for ARGB_8888.
         val source = plane.buffer.duplicate().order(java.nio.ByteOrder.nativeOrder())
         val base = source.position() + crop.top * rowStride + crop.left * pixelStride
         val bytesLong = width.toLong() * height.toLong() * 4L
@@ -417,6 +414,14 @@ internal class WebViewImageReaderCapture(
             throw IllegalStateException("Buffer ImageReader lebih kecil dari ukuran frame")
         }
 
+        val rowBytes = width * 4
+        if (pixelStride == 4 && rowStride == rowBytes) {
+            source.position(base)
+            source.limit(base + bytesLong.toInt())
+            bitmap.copyPixelsFromBuffer(source)
+            return
+        }
+
         var compact = paddedBuffer
         if (compact == null || compact.capacity() < bytesLong.toInt()) {
             compact = ByteBuffer.allocateDirect(bytesLong.toInt()).order(java.nio.ByteOrder.nativeOrder())
@@ -424,12 +429,22 @@ internal class WebViewImageReaderCapture(
         }
         compact.clear()
         compact.order(java.nio.ByteOrder.nativeOrder())
-        val outputPixels = compact.asIntBuffer()
-        for (y in 0 until height) {
-            val rowOffset = base + y * rowStride
-            for (x in 0 until width) {
-                val nativeArgb8888 = source.getInt(rowOffset + x * pixelStride)
-                outputPixels.put(nativeArgb8888)
+        if (pixelStride == 4) {
+            val rowView = source.duplicate()
+            for (y in 0 until height) {
+                val rowOffset = base + y * rowStride
+                rowView.limit(rowOffset + rowBytes)
+                rowView.position(rowOffset)
+                compact.put(rowView)
+            }
+        } else {
+            val outputPixels = compact.asIntBuffer()
+            for (y in 0 until height) {
+                val rowOffset = base + y * rowStride
+                for (x in 0 until width) {
+                    val nativeArgb8888 = source.getInt(rowOffset + x * pixelStride)
+                    outputPixels.put(nativeArgb8888)
+                }
             }
         }
         compact.position(0)
@@ -442,7 +457,8 @@ internal class WebViewImageReaderCapture(
         message: String?,
         hasRenderAt: Boolean,
         renderAtCalled: Boolean,
-        cssAnimationCount: Int
+        cssAnimationCount: Int,
+        hasFrameListeners: Boolean
     ) {
         val frame = pending.get() ?: return
         if (frame.id != id) return
@@ -450,6 +466,7 @@ internal class WebViewImageReaderCapture(
         frame.hasRenderAt = hasRenderAt
         frame.renderAtCalled = renderAtCalled
         frame.cssAnimationCount = cssAnimationCount
+        frame.hasFrameListeners = hasFrameListeners
         if (!message.isNullOrBlank()) {
             finish(frame, IllegalStateException("JavaScript gagal merender frame GPU: " + message.take(500)))
             return
@@ -511,7 +528,7 @@ internal class WebViewImageReaderCapture(
     }
 
     private class RenderBridge(
-        private val onReady: (Long, String?, Boolean, Boolean, Int) -> Unit
+        private val onReady: (Long, String?, Boolean, Boolean, Int, Boolean) -> Unit
     ) {
         @JavascriptInterface
         fun onFrameReady(
@@ -519,9 +536,10 @@ internal class WebViewImageReaderCapture(
             error: String?,
             hasRenderAt: Boolean,
             renderAtCalled: Boolean,
-            cssAnimationCount: Int
+            cssAnimationCount: Int,
+            hasFrameListeners: Boolean
         ) {
-            onReady(requestId, error, hasRenderAt, renderAtCalled, cssAnimationCount)
+            onReady(requestId, error, hasRenderAt, renderAtCalled, cssAnimationCount, hasFrameListeners)
         }
     }
 

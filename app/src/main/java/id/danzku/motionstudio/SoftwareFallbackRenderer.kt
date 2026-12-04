@@ -7,11 +7,13 @@ import android.webkit.WebView
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.FFmpegSession
 import com.arthenica.ffmpegkit.ReturnCode
-import java.io.File
 import java.io.BufferedOutputStream
+import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -78,7 +80,8 @@ class SoftwareFallbackRenderer(
             } catch (_: Throwable) { }
             throw setupError
         }
-        val bitmap = try {
+
+        val primaryBitmap = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (oom: OutOfMemoryError) {
             try { gpuFrameCapture?.release() } catch (_: Throwable) { }
@@ -94,6 +97,14 @@ class SoftwareFallbackRenderer(
                 oom
             )
         }
+        // Optional ping-pong bitmap so JPEG compression + disk write runs in parallel with next capture.
+        val secondaryBitmap = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+        val bitmaps = if (secondaryBitmap != null) arrayOf(primaryBitmap, secondaryBitmap) else arrayOf(primaryBitmap)
+        val jpegExecutor = if (secondaryBitmap != null) Executors.newSingleThreadExecutor() else null
 
         val frameFolder = File(
             context.cacheDir,
@@ -113,7 +124,7 @@ class SoftwareFallbackRenderer(
             onLog("Software render start · $width×$height · $fps FPS · $totalFrames frames")
             onLog("Fallback reason: " + (fallbackReason ?: "software selected"))
             if (!frameFolder.mkdirs()) throw IllegalStateException("Tidak bisa membuat folder frame sementara")
-            val estimatedBytes = width.toLong() * height.toLong() * totalFrames.toLong() / 5L
+            val estimatedBytes = width.toLong() * height.toLong() * totalFrames.toLong() / 7L
             val availableBytes = StatFs(context.cacheDir.absolutePath).availableBytes
             if (availableBytes < estimatedBytes + 64L * 1024L * 1024L) {
                 throw IllegalStateException(
@@ -122,7 +133,7 @@ class SoftwareFallbackRenderer(
                 )
             }
 
-            onLog("Frame capture started · temp=" + frameFolder.absolutePath)
+            onLog("Frame capture started · temp=" + frameFolder.absolutePath + " · asyncJpeg=" + (jpegExecutor != null))
             onProgress(0, "Software fallback · menyiapkan frame " + width + "×" + height)
             var gpuCaptureActive = gpuFrameCapture != null
             var captureModeLabel = if (gpuCaptureActive) "GPU WebView + ImageReader readback" else "CPU WebView bitmap fallback"
@@ -136,18 +147,37 @@ class SoftwareFallbackRenderer(
             var bitmapCopyTotalMs = 0.0
             var jpegWriteTotalMs = 0.0
             var jpegWriteMaxMs = 0.0
+            var jpegWriteCount = 0
+            var pendingWriteFuture: Future<Double>? = null
             onLog("Frame preparation path: " + captureModeLabel)
             for (index in 0 until totalFrames) {
+                val writeBitmap = bitmaps[index % bitmaps.size]
+
+                // Preserve last frame content on static reuse when using ping-pong bitmaps.
+                val previousBitmap = if (index > 0 && bitmaps.size > 1) bitmaps[(index - 1) % bitmaps.size] else null
                 val animationTime = index.toDouble() / fps * playbackSpeed
                 val capture: ImageReaderCaptureMetrics = if (gpuFrameCapture != null) {
                     try {
-                        gpuFrameCapture!!.captureFrame(animationTime, bitmap)
+                        val metrics = gpuFrameCapture!!.captureFrame(animationTime, writeBitmap, frameIndex = index)
+                        if (metrics.imageBufferUpdated == false && previousBitmap != null) {
+                            // Copy previous frame pixels into this ping-pong slot so unchanged frames stay accurate.
+                            val slotCanvas = android.graphics.Canvas(writeBitmap)
+                            slotCanvas.drawBitmap(previousBitmap, 0f, 0f, null)
+                        }
+                        metrics
                     } catch (gpuCaptureError: Exception) {
                         onLog(
                             "GPU ImageReader capture failed at frame " + (index + 1) +
                                 " · switching to CPU WebView bitmap capture: " +
                                 gpuCaptureError.stackTraceToString()
                         )
+                        pendingWriteFuture?.let {
+                            val prevMs = it.get()
+                            jpegWriteTotalMs += prevMs
+                            jpegWriteMaxMs = maxOf(jpegWriteMaxMs, prevMs)
+                            jpegWriteCount++
+                            pendingWriteFuture = null
+                        }
                         val failedCapture = gpuFrameCapture
                         gpuFrameCapture = null
                         try { failedCapture?.release() } catch (_: Throwable) { }
@@ -165,14 +195,14 @@ class SoftwareFallbackRenderer(
                         }
                         gpuCaptureActive = false
                         captureModeLabel = "CPU WebView bitmap fallback (GPU capture failed)"
-                        val metrics = fallback.captureFrame(animationTime, bitmap)
+                        val metrics = fallback.captureFrame(animationTime, writeBitmap)
                         ImageReaderCaptureMetrics(
                             metrics.jsApplyMs, metrics.visualCommitMs, 0.0,
                             metrics.bitmapDrawMs, metrics.totalMs
                         )
                     }
                 } else {
-                    val metrics = cpuFrameCapture!!.captureFrame(animationTime, bitmap)
+                    val metrics = cpuFrameCapture!!.captureFrame(animationTime, writeBitmap)
                     ImageReaderCaptureMetrics(
                         metrics.jsApplyMs, metrics.visualCommitMs, 0.0,
                         metrics.bitmapDrawMs, metrics.totalMs
@@ -193,6 +223,7 @@ class SoftwareFallbackRenderer(
                     val animationDriver = if (capture.hasRenderAt != null) {
                         "renderAt=" + capture.hasRenderAt +
                             " · renderAtCalled=" + capture.renderAtCalled +
+                            " · danzkuFrameListeners=" + (capture.hasFrameListeners ?: false) +
                             " · CSS animations=" + capture.cssAnimationCount
                     } else {
                         "animation driver diagnostics unavailable on CPU Bitmap path"
@@ -211,17 +242,30 @@ class SoftwareFallbackRenderer(
                     )
                 }
 
+                // Wait for any previous async write before submitting the next one on a single-slot executor.
+                if (pendingWriteFuture != null) {
+                    val prevJpegMs = try {
+                        pendingWriteFuture!!.get()
+                    } finally {
+                        pendingWriteFuture = null
+                    }
+                    jpegWriteTotalMs += prevJpegMs
+                    jpegWriteMaxMs = maxOf(jpegWriteMaxMs, prevJpegMs)
+                    jpegWriteCount++
+                }
+
                 val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ".jpg"
                 val frameFile = File(frameFolder, name)
-                val jpegStartedNs = System.nanoTime()
-                BufferedOutputStream(FileOutputStream(frameFile), 1024 * 1024).use { stream ->
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)) {
-                        throw IllegalStateException("Gagal menyimpan frame " + (index + 1))
+                if (jpegExecutor != null) {
+                    pendingWriteFuture = jpegExecutor.submit<Double> {
+                        writeFrameJpeg(writeBitmap, frameFile, index + 1)
                     }
+                } else {
+                    val jpegWriteMs = writeFrameJpeg(writeBitmap, frameFile, index + 1)
+                    jpegWriteTotalMs += jpegWriteMs
+                    jpegWriteMaxMs = maxOf(jpegWriteMaxMs, jpegWriteMs)
+                    jpegWriteCount++
                 }
-                val jpegWriteMs = (System.nanoTime() - jpegStartedNs) / 1_000_000.0
-                jpegWriteTotalMs += jpegWriteMs
-                jpegWriteMaxMs = maxOf(jpegWriteMaxMs, jpegWriteMs)
 
                 val completedFrames = index + 1
                 if (index % maxOf(1, fps) == 0 || index == totalFrames - 1) {
@@ -237,11 +281,11 @@ class SoftwareFallbackRenderer(
                             } else {
                                 "Bitmap draw/copy=" + String.format(Locale.US, "%.2f", bitmapCopyTotalMs / count)
                             }) + ") · " +
-                            (if (captureModeLabel == "GPU WebView + ImageReader readback") {
+                            (if (gpuCaptureActive) {
                                 "ImageReader buffers=new " + imageBufferNewCount +
                                     " / reused " + imageBufferReuseCount + " · "
                             } else "") +
-                            "JPEG+disk=" + String.format(Locale.US, "%.2f", jpegWriteTotalMs / count) + " ms · " +
+                            "JPEG+disk=" + String.format(Locale.US, "%.2f", jpegWriteTotalMs / maxOf(1, jpegWriteCount)) + " ms · " +
                             "capture max=" + String.format(Locale.US, "%.2f", captureMaxMs) + " ms · " +
                             "JPEG max=" + String.format(Locale.US, "%.2f", jpegWriteMaxMs) + " ms"
                     )
@@ -250,10 +294,20 @@ class SoftwareFallbackRenderer(
                         percent,
                         (if (gpuCaptureActive) "GPU menyiapkan frame " else "Menyiapkan frame CPU ") +
                             completedFrames + "/" + totalFrames +
-                            " · capture " + String.format(Locale.US, "%.0f", capture.totalMs) +
-                            " ms + JPEG " + String.format(Locale.US, "%.0f", jpegWriteMs) + " ms"
+                            " · capture " + String.format(Locale.US, "%.0f", capture.totalMs) + " ms"
                     )
                 }
+            }
+
+            if (pendingWriteFuture != null) {
+                val lastJpegMs = try {
+                    pendingWriteFuture!!.get()
+                } finally {
+                    pendingWriteFuture = null
+                }
+                jpegWriteTotalMs += lastJpegMs
+                jpegWriteMaxMs = maxOf(jpegWriteMaxMs, lastJpegMs)
+                jpegWriteCount++
             }
 
             val args = buildArguments(
@@ -285,8 +339,14 @@ class SoftwareFallbackRenderer(
             output.delete()
             throw t
         } finally {
+            try {
+                jpegExecutor?.shutdownNow()
+                jpegExecutor?.awaitTermination(5, TimeUnit.SECONDS)
+            } catch (_: Throwable) { }
             frameFolder.deleteRecursively()
-            bitmap.recycle()
+            bitmaps.forEach { bmp ->
+                try { bmp.recycle() } catch (_: Throwable) { }
+            }
             try {
                 gpuFrameCapture?.release()
             } finally {
@@ -301,6 +361,16 @@ class SoftwareFallbackRenderer(
         }
     }
 
+    private fun writeFrameJpeg(bitmap: Bitmap, frameFile: File, frameNumber: Int): Double {
+        val jpegStartedNs = System.nanoTime()
+        BufferedOutputStream(FileOutputStream(frameFile), 1024 * 1024).use { stream ->
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)) {
+                throw IllegalStateException("Gagal menyimpan frame $frameNumber")
+            }
+        }
+        return (System.nanoTime() - jpegStartedNs) / 1_000_000.0
+    }
+
     private fun buildArguments(
         frameFolder: File,
         output: File,
@@ -312,7 +382,7 @@ class SoftwareFallbackRenderer(
         preset: String,
         cpuThreads: Int
     ): Array<String> {
-        val mbps = bitrate / 1_000_000
+        val mbps = (bitrate / 1_000_000).coerceAtLeast(1)
         val args = mutableListOf(
             "-hide_banner",
             "-y",
@@ -328,7 +398,17 @@ class SoftwareFallbackRenderer(
 
         when (codec) {
             "H.265" -> {
-                args.addAll(listOf("-c:v", "libx265", "-preset", preset, "-b:v", mbps.toString() + "M"))
+                args.addAll(
+                    listOf(
+                        "-c:v", "libx265",
+                        "-preset", preset,
+                        "-b:v", mbps.toString() + "M",
+                        "-x265-params", "log-level=warning"
+                    )
+                )
+                if (outputFormat == "MP4" || outputFormat == "MOV") {
+                    args.addAll(listOf("-tag:v", "hvc1"))
+                }
             }
             "VP9" -> {
                 val cpuUsed = when (preset) {
@@ -426,5 +506,4 @@ class SoftwareFallbackRenderer(
         }
         return encoder + " · " + threadLabel
     }
-
 }

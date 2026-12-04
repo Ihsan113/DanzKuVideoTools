@@ -10,6 +10,7 @@ import android.opengl.EGL14
 import android.opengl.EGLExt
 import android.opengl.GLES20
 import android.opengl.GLES11Ext
+import android.opengl.Matrix
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Handler
@@ -221,6 +222,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 "Timeout menunggu buffer HTML awal GPU WebView · expectedAfter=" +
                     surfaceSerialBeforeHtml + " · latestSerial=" + activeEgl.currentFrameSerial()
             }
+            activeEgl.consumePendingFrames()
             onLog(
                 "Initial GPU SurfaceTexture buffer ready · serial=" +
                     activeEgl.currentFrameSerial()
@@ -244,7 +246,10 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             for (index in 0 until totalFrames) {
                 // Use frame-index rational time directly; do not quantize via microseconds first.
                 val ptsNs = index.toLong() * 1_000_000_000L / fps
-                val capture = activeFrameCapture.captureFrame(index.toDouble() / fps * playbackSpeed)
+                val capture = activeFrameCapture.captureFrame(
+                    index.toDouble() / fps * playbackSpeed,
+                    frameIndex = index
+                )
                 captureTotalMs += capture.totalMs
                 captureMaxMs = maxOf(captureMaxMs, capture.totalMs)
                 jsApplyTotalMs += capture.jsApplyMs
@@ -510,7 +515,7 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
     lateinit var captureSurface: Surface
         private set
     private lateinit var vertices: FloatBuffer
-    private val textureMatrix = FloatArray(16)
+    private val textureMatrix = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private var posHandle = 0
     private var uvHandle = 0
     private var textureHandle = 0
@@ -606,9 +611,20 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
 
     fun currentFrameSerial(): Long = frameLock.withLock { frameSerial }
 
+    fun consumePendingFrames() {
+        check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "EGL context hilang" }
+        val availableSerial = currentFrameSerial()
+        val delta = (availableSerial - consumedFrameSerial).coerceIn(0L, 4L).toInt()
+        repeat(delta) {
+            sourceTexture.updateTexImage()
+            sourceTexture.getTransformMatrix(textureMatrix)
+        }
+        consumedFrameSerial = availableSerial
+    }
+
     /**
-     * Wait for a newer VirtualDisplay buffer only briefly. No new buffer is valid
-     * for static/repeated frames: the last acquired SurfaceTexture image is reused.
+     * Wait for a newer VirtualDisplay buffer. Static/repeated frames reuse the
+     * last acquired SurfaceTexture image once the wait expires.
      */
     fun awaitFrameAfter(serial: Long, timeoutMillis: Long): Boolean {
         return frameLock.withLock {
@@ -627,7 +643,10 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         val acquireStartedNs = System.nanoTime()
         val availableSerial = currentFrameSerial()
         if (availableSerial > consumedFrameSerial) {
-            sourceTexture.updateTexImage()
+            val delta = (availableSerial - consumedFrameSerial).coerceIn(1L, 4L).toInt()
+            repeat(delta) {
+                sourceTexture.updateTexImage()
+            }
             sourceTexture.getTransformMatrix(textureMatrix)
             consumedFrameSerial = availableSerial
         }
