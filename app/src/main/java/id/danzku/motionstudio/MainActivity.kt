@@ -2477,7 +2477,11 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                         result.fps,
                         result.outputFormat
                     )
-                    val mode = if (result.hardwareAccelerated) "Hardware Surface" else "CPU software"
+                    val mode = when {
+                        result.hardwareAccelerated -> "Hardware MediaCodec + EGL/OpenGL"
+                        result.encoderName.startsWith("lib") -> "CPU software FFmpeg"
+                        else -> "MediaCodec Surface (software codec) + EGL/OpenGL"
+                    }
                     val fallback = result.fallbackReason?.let { " · fallback: " + it.take(100) } ?: ""
                     setRendering(
                         false,
