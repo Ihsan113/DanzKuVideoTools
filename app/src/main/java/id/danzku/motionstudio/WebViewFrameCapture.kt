@@ -22,6 +22,13 @@ import java.util.concurrent.atomic.AtomicReference
  * acknowledges the frame, and Android waits for the WebView visual state to
  * be committed before drawing it into the reusable output bitmap.
  */
+internal data class FrameCaptureMetrics(
+    val jsApplyMs: Double,
+    val visualCommitMs: Double,
+    val bitmapDrawMs: Double,
+    val totalMs: Double
+)
+
 internal class WebViewFrameCapture(private val webView: WebView) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val requestIds = AtomicLong(0L)
@@ -31,8 +38,24 @@ internal class WebViewFrameCapture(private val webView: WebView) {
         val id: Long,
         val bitmap: Bitmap,
         val latch: CountDownLatch = CountDownLatch(1),
-        val error: AtomicReference<Throwable?> = AtomicReference(null)
-    )
+        val error: AtomicReference<Throwable?> = AtomicReference(null),
+        val startedAtNs: Long = System.nanoTime(),
+        var jsReadyAtNs: Long = 0L,
+        var visualReadyAtNs: Long = 0L,
+        var drawCompletedAtNs: Long = 0L
+    ) {
+        fun metrics(): FrameCaptureMetrics {
+            val js = jsReadyAtNs.takeIf { it > 0L } ?: startedAtNs
+            val visual = visualReadyAtNs.takeIf { it > 0L } ?: js
+            val drawn = drawCompletedAtNs.takeIf { it > 0L } ?: visual
+            return FrameCaptureMetrics(
+                ((js - startedAtNs).coerceAtLeast(0L)) / 1_000_000.0,
+                ((visual - js).coerceAtLeast(0L)) / 1_000_000.0,
+                ((drawn - visual).coerceAtLeast(0L)) / 1_000_000.0,
+                ((drawn - startedAtNs).coerceAtLeast(0L)) / 1_000_000.0
+            )
+        }
+    }
 
     private val bridge = RenderBridge { requestId, error ->
         mainHandler.post { onFrameReady(requestId, error) }
@@ -107,7 +130,7 @@ internal class WebViewFrameCapture(private val webView: WebView) {
      * Applies an absolute animation time and captures only after the
      * corresponding WebView visual state has been committed.
      */
-    fun captureFrame(timeSeconds: Double, bitmap: Bitmap, timeoutSeconds: Long = 20L) {
+    fun captureFrame(timeSeconds: Double, bitmap: Bitmap, timeoutSeconds: Long = 20L): FrameCaptureMetrics {
         require(timeSeconds.isFinite() && timeSeconds >= 0.0) { "Waktu frame tidak valid" }
         val frame = PendingFrame(requestIds.incrementAndGet(), bitmap)
         check(pending.compareAndSet(null, frame)) { "Pengambilan frame WebView masih berlangsung" }
@@ -153,6 +176,7 @@ internal class WebViewFrameCapture(private val webView: WebView) {
             throw IllegalStateException("Timeout menunggu frame HTML pada ${timeSeconds}s")
         }
         frame.error.get()?.let { throw it }
+        return frame.metrics()
     }
 
     fun release() {
@@ -173,6 +197,7 @@ internal class WebViewFrameCapture(private val webView: WebView) {
         val frame = pending.get() ?: return
         if (frame.id != requestId) return
 
+        frame.jsReadyAtNs = System.nanoTime()
         if (!message.isNullOrBlank()) {
             finish(frame, IllegalStateException("JavaScript gagal merender frame: " + message.take(500)))
             return
@@ -182,10 +207,12 @@ internal class WebViewFrameCapture(private val webView: WebView) {
             webView.postVisualStateCallback(requestId, object : WebView.VisualStateCallback() {
                 override fun onComplete(requestId: Long) {
                     if (pending.get() !== frame) return
+                    frame.visualReadyAtNs = System.nanoTime()
                     try {
                         val canvas = Canvas(frame.bitmap)
                         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                         webView.draw(canvas)
+                        frame.drawCompletedAtNs = System.nanoTime()
                         finish(frame, null)
                     } catch (error: Throwable) {
                         finish(frame, IllegalStateException("Gagal mengambil frame WebView", error))
