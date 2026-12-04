@@ -2,32 +2,45 @@
 
 A local-first Android HTML/CSS/JavaScript-to-video studio. No account, activation, token, cloud renderer or license server is used.
 
-## Version 0.7.0
-- Dark iOS-inspired Studio dashboard with Home, Editor, Export, Projects and Settings navigation.
-- Consistent Lucide outline icons converted from upstream SVG to Android VectorDrawable resources.
-- Responsive three-column selection controls and live preset highlighting. Fast/Balanced/Quality is highlighted only while its settings actually match.
-- Editor screen with live WebView preview, source editor, HTML import, refresh and a working preview Play/Pause/Stop control.
-- Timeline scrub updates the HTML animation frame while dragging; the time indicator follows playback and the selected preview duration.
-- Prompt AI templates for motion graphics, logo reveal, kinetic typography, looping backgrounds, product showcase, and vertical social content.
-- The prompt builder adds responsive layout rules for 720p through 4K and for landscape, portrait, square, 4:5, 21:9 and custom ratios. It copies the generated prompt to the clipboard for use in the AI assistant of the user's choice; it does not call an AI API itself.
+## Version 0.8.0
+- Dark iOS-inspired Studio dashboard with Home, Editor, Prompt, Export and Projects navigation. Settings remain available from the Home quick action.
+- Five equal-width bottom navigation items with centered icons and centered labels.
+- Dedicated Prompt Builder page; no nested prompt dialogs.
+- Six copy-ready templates: motion graphics, logo reveal, kinetic typography, looping background, product showcase, and vertical social.
+- Optional custom creative brief and editable generated prompt text.
+- Clear Generate Prompt and Copy Full Prompt actions. Copy writes the exact current prompt editor contents to the device clipboard.
+- Prompt instructions adapt to the current export dimensions, aspect ratio, and frame rate, and include responsive layout and deterministic animation requirements.
+- Editor preview canvas changes shape to match the selected aspect ratio (landscape, portrait, square, 4:5, 21:9 or custom).
+- Preview Play/Pause/Reset and a time slider; the slider seeks CSS Web Animations and dispatches the `danzku:frame` event for compatible JavaScript scenes.
+- Source editor can be expanded; HTML import stays visible in the source header.
 - MP4, MOV and WebM output choices.
 - 720p, 1080p, 2K, 4K and custom dimensions.
 - 16:9, 9:16, 1:1, 4:5, 21:9 and custom aspect ratio.
 - 1–60 FPS, 1–100 Mbps bitrate, and 0.25×–4× video speed.
 - H.264, H.265 and VP9 codec options.
-- Fast, Balanced and Quality encoder presets.
+- Fast, Balanced and Quality encoder presets with state-based highlighting.
 - CPU software fallback thread modes: Auto, 4, 6 or Max logical cores.
 - Local project history for rendered outputs.
 
-## Prompt AI templates
-The Prompt AI feature creates a copy-ready instruction prompt for an external AI assistant. It asks the AI to generate a self-contained HTML document with:
-- Fluid viewport-based layout instead of fixed 1920×1080 geometry.
-- 5% safe margins and aspect-aware recomposition.
-- Responsive typography with `clamp()`.
-- SVG `viewBox` / `preserveAspectRatio` and high-DPI canvas resizing.
-- Deterministic animation driven by `renderAt(timeSeconds)`, `danzku:frame`, and `window.__DANZKU_RENDER_TIME__`.
+## Prompt Builder usage
+1. Open the **Prompt** tab in the bottom navigation or choose Prompt AI from Home.
+2. Select one of six templates.
+3. Optionally enter a specific creative brief.
+4. Press **Generate prompt** to refresh the prompt using current export settings.
+5. Review or edit the full prompt in the large text field.
+6. Press **Salin prompt lengkap**. The exact text currently in the field is copied to the Android clipboard. Paste it into ChatGPT, Gemini, Claude, or another AI coding assistant.
 
-This helps reduce clipping and awkward scaling at different output dimensions; each generated design still needs visual review in the app preview.
+The feature builds and copies prompts locally. It does not call an AI API.
+
+## Responsive prompt rules
+The prompt requests:
+- Fluid viewport-based composition rather than fixed 1920×1080 layout.
+- Safe margins and aspect-aware re-composition for portrait, square, landscape and ultrawide output.
+- Responsive type with `clamp()`.
+- Correct SVG `viewBox` / `preserveAspectRatio` and high-DPI Canvas resizing.
+- Deterministic animation driven by `renderAt(timeSeconds)`, the `danzku:frame` event and `window.__DANZKU_RENDER_TIME__`.
+
+Generated HTML still needs to be checked in the editor preview; prompts can guide an AI but cannot guarantee a correct design on every scene.
 
 ## Icon attribution
 The app uses the open-source Lucide icon set (ISC License). The upstream license is included at [THIRD_PARTY_NOTICES/LUCIDE-LICENSE.txt](THIRD_PARTY_NOTICES/LUCIDE-LICENSE.txt). Upstream source: https://github.com/lucide-icons/lucide
@@ -57,7 +70,6 @@ This path can produce a 3840×2160 file even if the hardware encoder cannot, but
 Playback speed controls the HTML animation timeline. Render speed controls the software encoder preset: Fast = ultrafast, Balanced = veryfast, Quality = medium. They are separate settings.
 
 ## Third-party components and licensing
-
 The local x264/x265 fallback uses the GPL-3.0 FFmpegKit maintained package. The app source in this repository is released under GPL-3.0; see [LICENSE](LICENSE). This is an open-source license, not an activation system. FFmpegKit dependency notices and license terms also apply.
 
 - FFmpegKit maintained: https://github.com/ffmpegkit-maintained/ffmpeg
@@ -65,7 +77,6 @@ The local x264/x265 fallback uses the GPL-3.0 FFmpegKit maintained package. The 
 - SmartException runtime dependency: com.arthenica:smart-exception-java:0.2.1
 
 ## Build APK
-
 GitHub Actions is used only to compile and publish a debug APK artifact. Video rendering always happens locally on the Android device.
 
 ## Current limitations
