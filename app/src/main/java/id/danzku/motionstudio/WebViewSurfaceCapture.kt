@@ -56,7 +56,7 @@ internal class WebViewSurfaceCapture(
         val error: AtomicReference<Throwable?> = AtomicReference(null),
         var jsReadyAtNs: Long = 0L,
         var visualReadyAtNs: Long = 0L,
-        var surfaceSerialAtVisualReady: Long = -1L,
+        var surfaceSerialBeforeRequest: Long = -1L,
         var surfaceReadyAtNs: Long = 0L
     ) {
         fun metrics(): SurfaceCaptureMetrics {
@@ -257,6 +257,10 @@ internal class WebViewSurfaceCapture(
             if (pending.get() === frame) {
                 try {
                     val view = webView ?: throw IllegalStateException("GPU WebView sudah dilepas")
+                    // Snapshot before mutating the page. A VirtualDisplay buffer may arrive
+                    // before VisualStateCallback.onComplete(); sampling in that callback can
+                    // skip the valid frame and wait forever for an unnecessary second buffer.
+                    frame.surfaceSerialBeforeRequest = currentFrameSerial()
                     view.evaluateJavascript(script, null)
                 } catch (error: Throwable) {
                     finish(frame, IllegalStateException("Gagal mengatur waktu animasi GPU WebView", error))
@@ -269,10 +273,10 @@ internal class WebViewSurfaceCapture(
                 throw IllegalStateException("Timeout menunggu visual state GPU WebView pada " + timeSeconds + "s")
             }
             frame.error.get()?.let { throw it }
-            if (frame.surfaceSerialAtVisualReady < 0L) {
-                throw IllegalStateException("Nomor frame SurfaceTexture tidak tersedia")
+            if (frame.surfaceSerialBeforeRequest < 0L) {
+                throw IllegalStateException("Nomor frame SurfaceTexture sebelum render tidak tersedia")
             }
-            awaitFrameAfter(frame.surfaceSerialAtVisualReady, timeoutSeconds)
+            awaitFrameAfter(frame.surfaceSerialBeforeRequest, timeoutSeconds)
             frame.surfaceReadyAtNs = System.nanoTime()
             return frame.metrics()
         } finally {
@@ -324,21 +328,19 @@ internal class WebViewSurfaceCapture(
                     if (pending.get() !== frame) return
                     frame.visualReadyAtNs = System.nanoTime()
 
-                    // postVisualStateCallback means the DOM is ready for the next draw;
-                    // it does not itself guarantee that the Presentation has submitted a
-                    // new buffer to SurfaceTexture. Snapshot the serial first, then
-                    // explicitly invalidate the WebView so a post-callback draw is queued.
-                    frame.surfaceSerialAtVisualReady = currentFrameSerial()
-                    try {
-                        // Schedule exactly one next-vsync draw; invalidating both
-                        // the child and decor can produce redundant Surface frames.
-                        view.postInvalidateOnAnimation()
-                    } catch (invalidateError: Throwable) {
-                        finish(
-                            frame,
-                            IllegalStateException("Gagal menjadwalkan redraw GPU WebView", invalidateError)
-                        )
-                        return
+                    // The buffer may already have arrived while Chromium committed the
+                    // requested visual state. Only request another draw when no buffer
+                    // newer than the pre-JavaScript baseline has reached SurfaceTexture.
+                    if (currentFrameSerial() <= frame.surfaceSerialBeforeRequest) {
+                        try {
+                            view.postInvalidateOnAnimation()
+                        } catch (invalidateError: Throwable) {
+                            finish(
+                                frame,
+                                IllegalStateException("Gagal menjadwalkan redraw GPU WebView", invalidateError)
+                            )
+                            return
+                        }
                     }
                     frame.visualReadyLatch.countDown()
                 }
