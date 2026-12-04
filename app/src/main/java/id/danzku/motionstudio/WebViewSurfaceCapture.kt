@@ -79,7 +79,13 @@ internal class WebViewSurfaceCapture(
     init {
         require(width > 0 && height > 0) { "Ukuran GPU WebView tidak valid" }
         require(outputSurface.isValid) { "Surface GPU untuk WebView tidak valid" }
+        var exportPresentation: Presentation? = null
+        var exportWebView: WebView? = null
+        var exportDisplayName: String? = null
         try {
+            // Only create/configure Android Window and View objects on the main thread.
+            // Do not wait for attachment inside this block: attachment/layout callbacks
+            // also need the main thread to run.
             runOnMainBlocking("Membuat GPU WebView VirtualDisplay") {
                 val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
                 val densityDpi = context.resources.displayMetrics.densityDpi.coerceAtLeast(1)
@@ -92,19 +98,25 @@ internal class WebViewSurfaceCapture(
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
                 ) ?: throw IllegalStateException("Android tidak dapat membuat VirtualDisplay untuk ekspor GPU")
                 virtualDisplay = display
+                exportDisplayName = display.display.name
 
-                val exportPresentation = Presentation(context, display.display)
-                exportPresentation.requestWindowFeature(Window.FEATURE_NO_TITLE)
-                val exportWindow = exportPresentation.window
+                val activePresentation = Presentation(context, display.display)
+                exportPresentation = activePresentation
+                presentation = activePresentation
+                activePresentation.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val exportWindow = activePresentation.window
                     ?: throw IllegalStateException("Window GPU WebView tidak tersedia")
-                // A Presentation is a separate Window. The application manifest flag
-                // does not reliably configure this secondary-display Window on OEM builds.
-                // Request GPU acceleration before attaching the WebView content.
+                // Request GPU acceleration on this secondary-display Window before
+                // attaching the WebView content.
                 exportWindow.setFlags(
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
                 )
-                val exportWebView = WebView(context).apply {
+                exportWindow.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                exportWindow.setDimAmount(0f)
+                exportWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+
+                val activeWebView = WebView(context).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     setBackgroundColor(Color.TRANSPARENT)
@@ -114,36 +126,31 @@ internal class WebViewSurfaceCapture(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 }
-                exportPresentation.setContentView(
-                    exportWebView,
+                exportWebView = activeWebView
+                webView = activeWebView
+                activePresentation.setContentView(
+                    activeWebView,
                     FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 )
-                // Keep references before show(): if window creation fails, init cleanup
-                // can still dismiss the Presentation and destroy the export WebView.
-                webView = exportWebView
-                presentation = exportPresentation
-                exportPresentation.window?.apply {
-                    setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                    setDimAmount(0f)
-                    clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                    decorView.setBackgroundColor(Color.TRANSPARENT)
-                }
-
-                // show() is not a guarantee that the secondary-display view tree
-                // is already attached. Wait for Android's real attach/layout callbacks
-                // before querying isHardwareAccelerated().
-                PresentationWebViewLifecycle.showAndAwaitHardwareAcceleration(
-                    presentation = exportPresentation,
-                    webView = exportWebView,
-                    width = width,
-                    height = height,
-                    operation = "GPU WebView export",
-                    displayName = display.display.name
-                )
             }
+
+            // This method must run on the render worker, not inside runOnMainBlocking().
+            // It posts show() to the main thread, then waits off-main for real attach/layout callbacks.
+            PresentationWebViewLifecycle.showAndAwaitHardwareAcceleration(
+                presentation = requireNotNull(exportPresentation) {
+                    "Presentation GPU WebView tidak berhasil dibuat"
+                },
+                webView = requireNotNull(exportWebView) {
+                    "WebView GPU tidak berhasil dibuat"
+                },
+                width = width,
+                height = height,
+                operation = "GPU WebView export",
+                displayName = requireNotNull(exportDisplayName)
+            )
         } catch (error: Throwable) {
             release()
             throw error
