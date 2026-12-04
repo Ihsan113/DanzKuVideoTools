@@ -1,6 +1,7 @@
 package id.danzku.motionstudio
 
 import android.app.Presentation
+import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -67,6 +68,7 @@ internal object PresentationWebViewLifecycle {
                     presentation.show()
                     val window = presentation.window
                         ?: throw IllegalStateException("$operation tidak memiliki Window setelah show()")
+                    window.decorView.setBackgroundColor(Color.TRANSPARENT)
                     window.setLayout(width, height)
 
                     // A callback may have fired synchronously during show().
