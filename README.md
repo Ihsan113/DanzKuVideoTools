@@ -9,7 +9,7 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 - Aspect ratio: 16:9, 9:16, 1:1, 4:5, 21:9 and custom.
 - Background: Original, Solid and Green Screen.
 - Editable HEX background color with quick swatches.
-- Duration: 1–30 seconds using a slider and direct numeric input.
+- Duration: 1–30 seconds using a single slider; the Editor and AI Prompt controls stay synchronized.
 - Animation playback speed: 0.25×–4×.
 - Aspect-aware preview canvas follows the selected project ratio.
 
@@ -87,3 +87,8 @@ GitHub Actions compiles the Android app and uploads a debug APK. Video rendering
 - Green Screen works best when generated/imported HTML follows the #danzku-stage and --danzku-project-background contract. Legacy HTML with full-screen decorative background layers may need editing before a pure chroma background can be guaranteed.
 - For deterministic JavaScript animation, HTML should implement renderAt(timeSeconds), listen to the danzku:frame event and read window.__DANZKU_RENDER_TIME__.
 - Audio export is not implemented yet; videos currently contain a video track only.
+
+
+### Render diagnostics
+
+Render progress is shown as a percentage. The Export page keeps a timestamped debug log that can be copied or saved as a `.txt` file. The log captures encoder selection, FFmpeg output, fallback reasons and render errors.
