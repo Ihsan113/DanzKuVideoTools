@@ -216,7 +216,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             weightSum = 5f
         }
         root.addView(bottomNavigation, LinearLayout.LayoutParams(-1, dp(72)))
-        addNavItem("home", R.drawable.ic_house, "Home")
+        addNavItem("home", R.drawable.ic_house, "Beranda")
         addNavItem("editor", R.drawable.ic_code, "Editor")
         addNavItem("prompt", R.drawable.ic_sparkles, "Prompt")
         addNavItem("export", R.drawable.ic_clapperboard, "Ekspor")
@@ -552,8 +552,6 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             "Ini isi prompt lengkapnya. Kamu bisa edit langsung sebelum menyalin.",
             11, textSecondary, false
         ))
-        content.addView(outputCard)
-        content.addView(space(7))
 
         promptOutputInput = EditText(this).apply {
             setTextColor(textPrimary)
@@ -696,6 +694,15 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         customRatioRow.addView(ratioNumerator, LinearLayout.LayoutParams(0, dp(42), 1f))
         customRatioRow.addView(spaceWidth(8))
         customRatioRow.addView(ratioDenominator, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val ratioWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (selectedRatio == "Custom") updatePreviewViewport()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        }
+        ratioNumerator.addTextChangedListener(ratioWatcher)
+        ratioDenominator.addTextChangedListener(ratioWatcher)
         outputCard.addView(space(8))
         outputCard.addView(customRatioRow)
         content.addView(outputCard)
