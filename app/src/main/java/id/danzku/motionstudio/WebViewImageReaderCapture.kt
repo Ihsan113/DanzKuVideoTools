@@ -314,35 +314,41 @@ internal class WebViewImageReaderCapture(
         if (pixelStride < 4 || rowStride < crop.left * pixelStride + width * pixelStride) {
             throw IllegalStateException("Stride ImageReader tidak valid")
         }
-        val source = plane.buffer.duplicate()
+
+        // ImageReader delivers RGBA bytes. Bitmap.Config.ARGB_8888 expects
+        // native ARGB pixels, so swap red/blue while packing native 32-bit words.
+        // This also handles padded row strides without a second conversion pass.
+        val source = plane.buffer.duplicate().order(java.nio.ByteOrder.nativeOrder())
         val base = source.position() + crop.top * rowStride + crop.left * pixelStride
-        if (pixelStride == 4 && crop.left == 0 && crop.top == 0 && rowStride == width * 4) {
-            val bytes = width * height * 4
-            if (base + bytes > source.limit()) throw IllegalStateException("Buffer ImageReader terlalu kecil")
-            source.position(base)
-            source.limit(base + bytes)
-            bitmap.copyPixelsFromBuffer(source)
-            return
-        }
         val bytesLong = width.toLong() * height.toLong() * 4L
         if (bytesLong > Int.MAX_VALUE) throw IllegalStateException("Frame terlalu besar untuk buffer CPU")
+        val lastPixelEnd = base.toLong() +
+            (height - 1L) * rowStride.toLong() +
+            (width - 1L) * pixelStride.toLong() + 4L
+        if (base < 0 || lastPixelEnd > source.limit().toLong()) {
+            throw IllegalStateException("Buffer ImageReader lebih kecil dari ukuran frame")
+        }
+
         var compact = paddedBuffer
         if (compact == null || compact.capacity() < bytesLong.toInt()) {
-            compact = ByteBuffer.allocateDirect(bytesLong.toInt())
+            compact = ByteBuffer.allocateDirect(bytesLong.toInt()).order(java.nio.ByteOrder.nativeOrder())
             paddedBuffer = compact
         }
         compact.clear()
+        compact.order(java.nio.ByteOrder.nativeOrder())
+        val outputPixels = compact.asIntBuffer()
         for (y in 0 until height) {
-            val row = base + y * rowStride
+            val rowOffset = base + y * rowStride
             for (x in 0 until width) {
-                val offset = row + x * pixelStride
-                compact.put(source.get(offset))
-                compact.put(source.get(offset + 1))
-                compact.put(source.get(offset + 2))
-                compact.put(source.get(offset + 3))
+                val rgba = source.getInt(rowOffset + x * pixelStride)
+                val argb = (rgba and 0xFF00FF00.toInt()) or
+                    ((rgba and 0x000000FF) shl 16) or
+                    ((rgba ushr 16) and 0x000000FF)
+                outputPixels.put(argb)
             }
         }
-        compact.flip()
+        compact.position(0)
+        compact.limit(bytesLong.toInt())
         bitmap.copyPixelsFromBuffer(compact)
     }
 
