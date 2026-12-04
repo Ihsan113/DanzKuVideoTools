@@ -46,7 +46,7 @@ private class HardwareEncoderSetupException(cause: Throwable) :
 
 private class HardwareRenderFailureException(cause: Throwable) :
     IllegalStateException(
-        "Hardware encoder gagal setelah render dimulai. Tidak dilakukan fallback otomatis agar frame yang sudah diproses tidak dibuang. Pilih Software di halaman Ekspor lalu render ulang.",
+        "Hardware gagal pada render utama setelah preflight. Tidak ada fallback otomatis agar pekerjaan tidak diulang diam-diam. Pilih Software di halaman Ekspor lalu render ulang.",
         cause
     )
 
@@ -110,11 +110,16 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
 
             probe.file.delete()
             onProgress(0, "Preflight berhasil · render utama dikunci ke hardware")
-            return renderHardware(
-                html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
-                onProgress = onProgress,
-                frameLimit = null
-            )
+            return try {
+                renderHardware(
+                    html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
+                    onProgress = onProgress,
+                    frameLimit = null
+                )
+            } catch (mainRenderError: Exception) {
+                if (mainRenderError is HardwareRenderFailureException) throw mainRenderError
+                throw HardwareRenderFailureException(mainRenderError)
+            }
         }
 
         return SoftwareFallbackRenderer(context, webView).render(
