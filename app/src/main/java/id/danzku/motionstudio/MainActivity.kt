@@ -465,6 +465,148 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         return page.first
     }
 
+    private fun buildPromptPage(): ScrollView {
+        val page = pageScroll()
+        val content = page.second
+
+        val intro = card()
+        intro.background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.rgb(10, 48, 76), Color.rgb(13, 29, 49))
+        ).apply {
+            cornerRadius = dp(20).toFloat()
+            setStroke(dp(1), Color.rgb(37, 91, 117))
+        }
+        intro.addView(label("RESPONSIVE PROMPT BUILDER", 10, cyan, true))
+        intro.addView(space(7))
+        intro.addView(label("Buat prompt. Salin. Bangun motion.", 19, textPrimary, true))
+        intro.addView(space(6))
+        intro.addView(label(
+            "Pilih gaya, tulis ide kamu, lalu buat instruksi lengkap untuk AI coding. Prompt mengikuti setelan ekspor aktif.",
+            11, textSecondary, false
+        ))
+        content.addView(intro)
+        content.addView(space(13))
+
+        val templateCard = card()
+        templateCard.addView(sectionTitle("1. Pilih template", "6 GAYA"))
+        templateCard.addView(space(8))
+        addChoiceGroup(
+            templateCard,
+            "promptTemplate",
+            listOf("Motion", "Logo", "Typography", "Loop", "Product", "Social"),
+            "Motion"
+        ) { shortName ->
+            selectedPromptTemplate = promptTemplateFullName(shortName)
+            refreshPromptOutput()
+        }
+        content.addView(templateCard)
+        content.addView(space(10))
+
+        val ideaCard = card()
+        ideaCard.addView(sectionTitle("2. Ide atau arahan kamu", "OPSIONAL"))
+        ideaCard.addView(space(7))
+        promptIdeaInput = EditText(this).apply {
+            hint = "Contoh: buat intro brand kopi, warna hitam-emas, gerakan elegan, durasi 8 detik..."
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            textSize = 12f
+            gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 3
+            maxLines = 5
+            setPadding(dp(13), dp(12), dp(13), dp(12))
+            background = rounded(fieldColor, 13)
+            setHorizontallyScrolling(false)
+        }
+        ideaCard.addView(promptIdeaInput, LinearLayout.LayoutParams(-1, dp(112)))
+        content.addView(ideaCard)
+        content.addView(space(10))
+
+        val outputCard = card()
+        outputCard.addView(sectionTitle("3. Prompt siap disalin", "EDITABLE"))
+        outputCard.addView(space(5))
+        outputCard.addView(label(
+            "Ini isi prompt lengkapnya. Kamu bisa edit langsung sebelum menyalin.",
+            11, textSecondary, false
+        ))
+        content.addView(outputCard)
+        content.addView(space(7))
+
+        promptOutputInput = EditText(this).apply {
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.START
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 12
+            maxLines = 30
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            background = rounded(fieldColor, 15)
+            setHorizontallyScrolling(false)
+        }
+        outputCard.addView(promptOutputInput, LinearLayout.LayoutParams(-1, dp(320)))
+        content.addView(outputCard)
+        content.addView(space(10))
+
+        val actions = horizontal()
+        val generate = button("Buat ulang", false).apply {
+            setOnClickListener { refreshPromptOutput(); toast("Prompt diperbarui mengikuti setelan ekspor") }
+        }
+        val copy = button("Salin prompt lengkap", true).apply {
+            textSize = 13f
+            setOnClickListener { copyPromptToClipboard() }
+        }
+        actions.addView(generate, LinearLayout.LayoutParams(0, dp(48), 0.82f))
+        actions.addView(spaceWidth(8))
+        actions.addView(copy, LinearLayout.LayoutParams(0, dp(48), 1.18f))
+        content.addView(actions)
+        content.addView(space(8))
+        content.addView(label(
+            "Catatan: fitur ini membuat prompt di perangkat dan menyalinnya ke clipboard. Tidak mengirim permintaan ke layanan AI.",
+            10, textSecondary, false
+        ))
+        content.addView(space(16))
+
+        refreshPromptOutput()
+        return page.first
+    }
+
+    private fun promptTemplateFullName(shortName: String): String = when (shortName) {
+        "Logo" -> "Logo intro / reveal"
+        "Typography" -> "Kinetic typography"
+        "Loop" -> "Looping background"
+        "Product" -> "Product showcase"
+        "Social" -> "Social media vertical"
+        else -> "Motion graphics modern"
+    }
+
+    private fun refreshPromptOutput() {
+        if (!::promptOutputInput.isInitialized) return
+        val customIdea = if (::promptIdeaInput.isInitialized) {
+            promptIdeaInput.text.toString().trim()
+        } else ""
+        promptOutputInput.setText(buildResponsivePrompt(selectedPromptTemplate, customIdea))
+        promptOutputInput.setSelection(0)
+    }
+
+    private fun copyPromptToClipboard() {
+        if (!::promptOutputInput.isInitialized) return
+        val content = promptOutputInput.text.toString().trim()
+        if (content.isEmpty()) {
+            toast("Prompt masih kosong")
+            return
+        }
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("DanzKu Motion Studio Prompt", content))
+        toast("Prompt lengkap berhasil disalin")
+    }
+
     private fun buildExportPage(): ScrollView {
         val page = pageScroll()
         val content = page.second
