@@ -215,7 +215,15 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             )
             frameCapture = activeFrameCapture
             activeFrameCapture.loadHtml(html)
-            onLog("WebView export capture=GPU SurfaceTexture · no 4K Bitmap readback/upload")
+            check(activeEgl.awaitFrameAfter(0L, 10_000L)) {
+                "Timeout menunggu buffer awal GPU WebView · SurfaceTexture serial=" +
+                    activeEgl.currentFrameSerial()
+            }
+            onLog(
+                "Initial GPU SurfaceTexture buffer ready · serial=" +
+                    activeEgl.currentFrameSerial()
+            )
+            onLog("WebView export capture=GPU SurfaceTexture · no 4K Bitmap readback/upload · texture reuse enabled")
 
             val requestedFrames = seconds * fps
             val totalFrames = frameLimit?.coerceIn(1, requestedFrames) ?: requestedFrames
@@ -225,6 +233,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             var jsApplyTotalMs = 0.0
             var visualCommitTotalMs = 0.0
             var surfaceWaitTotalMs = 0.0
+            var surfaceBufferUpdateCount = 0
+            var surfaceBufferReuseCount = 0
             var textureAcquireTotalMs = 0.0
             var gpuDrawTotalMs = 0.0
             var eglSwapTotalMs = 0.0
@@ -238,7 +248,19 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 jsApplyTotalMs += capture.jsApplyMs
                 visualCommitTotalMs += capture.visualCommitMs
                 surfaceWaitTotalMs += capture.surfaceWaitMs
-                if (index == 0) onLog("First GPU WebView frame ready · " + String.format(Locale.US, "%.2f", capture.totalMs) + " ms")
+                if (capture.surfaceBufferUpdated) {
+                    surfaceBufferUpdateCount++
+                } else {
+                    surfaceBufferReuseCount++
+                }
+                if (index == 0) {
+                    onLog(
+                        "First GPU WebView frame ready · " +
+                            String.format(Locale.US, "%.2f", capture.totalMs) + " ms · " +
+                            "SurfaceTexture=" +
+                            (if (capture.surfaceBufferUpdated) "new buffer" else "reused initial buffer")
+                    )
+                }
 
                 val eglMetrics = activeEgl.drawSurfaceFrame(ptsNs)
                 textureAcquireTotalMs += eglMetrics.textureAcquireMs
@@ -260,6 +282,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                             "(JS=" + String.format(Locale.US, "%.2f", jsApplyTotalMs / count) + ", " +
                             "visual=" + String.format(Locale.US, "%.2f", visualCommitTotalMs / count) + ", " +
                             "SurfaceTexture wait=" + String.format(Locale.US, "%.2f", surfaceWaitTotalMs / count) + ") · " +
+                            "SurfaceTexture buffers=new " + surfaceBufferUpdateCount +
+                            " / reused " + surfaceBufferReuseCount + " · " +
                             "texture acquire=" + String.format(Locale.US, "%.2f", textureAcquireTotalMs / count) + " ms · " +
                             "GL draw=" + String.format(Locale.US, "%.2f", gpuDrawTotalMs / count) + " ms · " +
                             "EGL swap=" + String.format(Locale.US, "%.2f", eglSwapTotalMs / count) + " ms · " +
@@ -493,6 +517,7 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
     private val frameLock = ReentrantLock()
     private val frameAvailable = frameLock.newCondition()
     private var frameSerial = 0L
+    private var consumedFrameSerial = 0L
     private var lastFrameAvailableAtNs = 0L
     private var frameCallbackThread: HandlerThread? = null
 
@@ -576,28 +601,18 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
 
     fun currentFrameSerial(): Long = frameLock.withLock { frameSerial }
 
-    fun awaitFrameAfter(serial: Long, timeoutSeconds: Long) {
-        frameLock.withLock {
-            val startedAtNs = System.nanoTime()
-            var remainingNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds)
+    /**
+     * Wait for a newer VirtualDisplay buffer only briefly. No new buffer is valid
+     * for static/repeated frames: the last acquired SurfaceTexture image is reused.
+     */
+    fun awaitFrameAfter(serial: Long, timeoutMillis: Long): Boolean {
+        return frameLock.withLock {
+            var remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0L))
             while (frameSerial <= serial) {
-                if (remainingNanos <= 0L) {
-                    val waitedMs = (System.nanoTime() - startedAtNs) / 1_000_000L
-                    val lastFrameAgeMs = if (lastFrameAvailableAtNs > 0L) {
-                        (System.nanoTime() - lastFrameAvailableAtNs).coerceAtLeast(0L) / 1_000_000L
-                    } else {
-                        -1L
-                    }
-                    throw IllegalStateException(
-                        "Timeout menunggu frame baru dari VirtualDisplay SurfaceTexture" +
-                            " · expectedAfter=$serial" +
-                            " · latestSerial=$frameSerial" +
-                            " · waitedMs=$waitedMs" +
-                            " · lastFrameAgeMs=$lastFrameAgeMs"
-                    )
-                }
+                if (remainingNanos <= 0L) return@withLock false
                 remainingNanos = frameAvailable.awaitNanos(remainingNanos)
             }
+            true
         }
     }
 
@@ -605,8 +620,14 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) { "EGL context hilang" }
 
         val acquireStartedNs = System.nanoTime()
-        sourceTexture.updateTexImage()
-        sourceTexture.getTransformMatrix(textureMatrix)
+        val availableSerial = currentFrameSerial()
+        if (availableSerial > consumedFrameSerial) {
+            sourceTexture.updateTexImage()
+            sourceTexture.getTransformMatrix(textureMatrix)
+            consumedFrameSerial = availableSerial
+        }
+        // With no new buffer, keep sampling the last OES texture while submitting
+        // a fresh encoder frame using this frame's own presentation timestamp.
         val textureAcquireMs = (System.nanoTime() - acquireStartedNs) / 1_000_000.0
 
         GLES20.glViewport(0, 0, width, height)
