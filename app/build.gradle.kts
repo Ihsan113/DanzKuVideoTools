@@ -11,8 +11,12 @@ android {
         applicationId = "id.danzku.motionstudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     compileOptions {
@@ -33,4 +37,9 @@ android {
             versionNameSuffix = "-debug"
         }
     }
+}
+
+dependencies {
+    // GPL build is required for the libx264/libx265 software fallback.
+    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full-gpl:8.1.7")
 }
