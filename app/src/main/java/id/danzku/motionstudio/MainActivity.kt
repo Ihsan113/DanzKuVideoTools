@@ -79,7 +79,6 @@ class MainActivity : Activity() {
     private var selectedVideoSpeed = "1×"
     private var selectedRenderSpeed = "Balanced"
     private var selectedCpuThreads = "Auto"
-    private var selectedCpuThreads = "Auto"
     private var renderInProgress = false
 
     private val prefs by lazy { getSharedPreferences("motion-studio", MODE_PRIVATE) }
@@ -114,6 +113,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         window.statusBarColor = background
         window.navigationBarColor = background
         window.decorView.systemUiVisibility = 0
+        selectedCpuThreads = prefs.getString("cpu_threads", "Auto") ?: "Auto"
         buildUi()
         editor.setText(prefs.getString("html", sampleHtml) ?: sampleHtml)
         refreshPreview()
@@ -1267,7 +1267,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.5.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.6.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
