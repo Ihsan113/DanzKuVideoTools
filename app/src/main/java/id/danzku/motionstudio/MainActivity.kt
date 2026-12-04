@@ -2174,15 +2174,19 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             backgroundColor = safeColor,
             playbackSpeed = safeSpeed
         )
-        projectSettings = updated
         selectedBackgroundColor = safeColor
-        if (wasPlaying) {
-            previewStartPositionMs = positionBeforeUpdate
-            previewStartRealtimeMs = SystemClock.elapsedRealtime()
+        if (updated != projectSettings) {
+            projectSettings = updated
+            if (wasPlaying) {
+                val safePosition = positionBeforeUpdate.coerceIn(0, updated.durationSeconds * 1000)
+                previewStartPositionMs = safePosition
+                previewStartRealtimeMs = SystemClock.elapsedRealtime()
+            }
+            prefs.edit().putString("project_settings", updated.toJson().toString()).apply()
+            syncSharedProjectControls()
+            val previewPosition = positionBeforeUpdate.coerceIn(0, updated.durationSeconds * 1000)
+            applyProjectSettingsToPreview(previewPosition / 1000.0)
         }
-        prefs.edit().putString("project_settings", updated.toJson().toString()).apply()
-        syncSharedProjectControls()
-        applyProjectSettingsToPreview(positionBeforeUpdate / 1000.0)
     }
 
     private fun syncSharedProjectControls() {
@@ -2244,6 +2248,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 promptRatioDenominatorInput.text.toString() != projectSettings.customRatioDenominator.toString()
             ) promptRatioDenominatorInput.setText(projectSettings.customRatioDenominator.toString())
 
+            updateBackgroundControls()
+            if (::promptBackgroundHexInput.isInitialized) {
+                val backgroundEnabled = selectedBackgroundMode != "Original"
+                promptBackgroundHexInput.isEnabled = backgroundEnabled
+                promptBackgroundHexInput.alpha = if (backgroundEnabled) 1f else 0.55f
+            }
             if (::backgroundColorPreview.isInitialized) {
                 backgroundColorPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 10)
             }
