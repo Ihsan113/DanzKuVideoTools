@@ -271,6 +271,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             navigateTo("settings")
         }, LinearLayout.LayoutParams(0, dp(96), 1f))
         content.addView(quickGrid2)
+        content.addView(space(9))
+        content.addView(actionTile(R.drawable.ic_sparkles, "Prompt AI responsif", "Template desain semua rasio dan resolusi") {
+            showPromptTemplateDialog()
+        }, LinearLayout.LayoutParams(-1, dp(88)))
         content.addView(space(18))
 
         content.addView(sectionTitle("Preset render", "SATU SENTUH"))
@@ -312,6 +316,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val previewCard = card()
         val previewHeader = horizontal()
         previewHeader.addView(label("Live preview", 15, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val promptButton = smallTextButton("Prompt AI")
+        promptButton.setOnClickListener { showPromptTemplateDialog() }
+        previewHeader.addView(promptButton)
+        previewHeader.addView(spaceWidth(6))
         val refresh = smallTextButton("Refresh")
         refresh.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
         previewHeader.addView(refresh)
@@ -344,24 +352,45 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         timeline = android.widget.SeekBar(this).apply {
             max = 10_000
             progress = 0
-            progressTintList = android.content.res.ColorStateList.valueOf(cyan)
-            thumbTintList = android.content.res.ColorStateList.valueOf(cyan)
+            progressTintList = ColorStateList.valueOf(cyan)
+            thumbTintList = ColorStateList.valueOf(cyan)
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
                     if (fromUser) {
                         val durationMs = getDurationSeconds() * 1000
                         val positionMs = durationMs * value / 10_000
                         timelineLabel.text = formatTime(positionMs) + " / " + formatTime(durationMs)
+                        seekPreviewAnimation(positionMs / 1000.0, resume = false)
                     }
                 }
-                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {
+                    previewWasPlayingBeforeScrub = previewIsPlaying
+                    if (previewIsPlaying) pausePreview()
+                }
                 override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
                     val durationMs = getDurationSeconds() * 1000
-                    seekPreviewAnimation(durationMs * (timeline.progress / 10_000.0) / 1000.0)
+                    val positionMs = durationMs * timeline.progress / 10_000
+                    seekPreviewAnimation(positionMs / 1000.0, resume = previewWasPlayingBeforeScrub)
+                    if (previewWasPlayingBeforeScrub) startPreviewPlayback(positionMs)
+                    previewWasPlayingBeforeScrub = false
                 }
             })
         }
         previewCard.addView(timeline)
+        previewCard.addView(space(3))
+        val playbackControls = horizontal()
+        previewPlayPauseButton = button("Play preview", true).apply {
+            setOnClickListener {
+                if (previewIsPlaying) pausePreview() else playPreview()
+            }
+        }
+        val stopPreviewButton = button("Stop", false).apply {
+            setOnClickListener { stopPreview() }
+        }
+        playbackControls.addView(previewPlayPauseButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        playbackControls.addView(spaceWidth(8))
+        playbackControls.addView(stopPreviewButton, LinearLayout.LayoutParams(0, dp(42), 0.62f))
+        previewCard.addView(playbackControls)
         content.addView(previewCard)
         content.addView(space(11))
 
