@@ -493,6 +493,7 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
     private val frameLock = ReentrantLock()
     private val frameAvailable = frameLock.newCondition()
     private var frameSerial = 0L
+    private var lastFrameAvailableAtNs = 0L
 
     init {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -555,6 +556,7 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
             {
                 frameLock.withLock {
                     frameSerial += 1L
+                    lastFrameAvailableAtNs = System.nanoTime()
                     frameAvailable.signalAll()
                 }
             },
@@ -568,10 +570,23 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
 
     fun awaitFrameAfter(serial: Long, timeoutSeconds: Long) {
         frameLock.withLock {
+            val startedAtNs = System.nanoTime()
             var remainingNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds)
             while (frameSerial <= serial) {
                 if (remainingNanos <= 0L) {
-                    throw IllegalStateException("Timeout menunggu frame baru dari VirtualDisplay SurfaceTexture")
+                    val waitedMs = (System.nanoTime() - startedAtNs) / 1_000_000L
+                    val lastFrameAgeMs = if (lastFrameAvailableAtNs > 0L) {
+                        (System.nanoTime() - lastFrameAvailableAtNs).coerceAtLeast(0L) / 1_000_000L
+                    } else {
+                        -1L
+                    }
+                    throw IllegalStateException(
+                        "Timeout menunggu frame baru dari VirtualDisplay SurfaceTexture" +
+                            " · expectedAfter=$serial" +
+                            " · latestSerial=$frameSerial" +
+                            " · waitedMs=$waitedMs" +
+                            " · lastFrameAgeMs=$lastFrameAgeMs"
+                    )
                 }
                 remainingNanos = frameAvailable.awaitNanos(remainingNanos)
             }
