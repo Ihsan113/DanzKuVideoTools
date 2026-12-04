@@ -44,6 +44,9 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private lateinit var preview: WebView
+    private lateinit var previewStage: FrameLayout
+    private lateinit var previewViewport: FrameLayout
+    private lateinit var previewRatioBadge: TextView
     private lateinit var editor: EditText
     private lateinit var editorPanel: LinearLayout
     private lateinit var editorToggle: Button
@@ -327,10 +330,13 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         val previewCard = card()
         val previewHeader = horizontal()
-        previewHeader.addView(label("Live preview", 15, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        val previewMode = label("LIVE CANVAS", 9, cyan, true)
-        previewMode.gravity = Gravity.CENTER_VERTICAL
-        previewHeader.addView(previewMode)
+        previewHeader.addView(label("Canvas preview", 15, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        previewRatioBadge = label("16:9", 10, cyan, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            background = rounded(Color.rgb(19, 54, 70), 10)
+        }
+        previewHeader.addView(previewRatioBadge)
         previewHeader.addView(spaceWidth(8))
         val refresh = smallTextButton("Refresh")
         refresh.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
@@ -348,12 +354,26 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             webChromeClient = WebChromeClient()
             webViewClient = WebViewClient()
         }
-        val previewFrame = FrameLayout(this).apply {
+        previewStage = FrameLayout(this).apply {
             background = rounded(Color.rgb(5, 13, 25), 17)
             clipToOutline = true
+            foreground = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                cornerRadius = dp(17).toFloat()
+                setStroke(dp(1), Color.rgb(40, 62, 83))
+            }
         }
-        previewFrame.addView(preview, FrameLayout.LayoutParams(-1, dp(208)))
-        previewCard.addView(previewFrame)
+        previewViewport = FrameLayout(this).apply {
+            background = rounded(Color.rgb(8, 17, 29), 10)
+            clipToOutline = true
+        }
+        previewViewport.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        previewStage.addView(
+            previewViewport,
+            FrameLayout.LayoutParams(dp(320), dp(180), Gravity.CENTER)
+        )
+        previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(238)))
+        previewStage.post { updatePreviewViewport() }
         previewCard.addView(space(10))
 
         val timeRow = horizontal()
@@ -668,6 +688,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         addChoiceGroup(outputCard, "ratio", listOf("16:9", "9:16", "1:1", "4:5", "21:9", "Custom"), selectedRatio) {
             selectedRatio = it
             updateCustomRows()
+            updatePreviewViewport()
         }
         customRatioRow = horizontal().apply { visibility = View.GONE }
         ratioNumerator = numberField("Width", "16")
