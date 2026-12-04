@@ -330,9 +330,9 @@ internal class WebViewSurfaceCapture(
                     // explicitly invalidate the WebView so a post-callback draw is queued.
                     frame.surfaceSerialAtVisualReady = currentFrameSerial()
                     try {
-                        view.invalidate()
+                        // Schedule exactly one next-vsync draw; invalidating both
+                        // the child and decor can produce redundant Surface frames.
                         view.postInvalidateOnAnimation()
-                        presentation?.window?.decorView?.invalidate()
                     } catch (invalidateError: Throwable) {
                         finish(
                             frame,
