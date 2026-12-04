@@ -556,9 +556,12 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
             "Shader GPU SurfaceTexture tidak lengkap"
         }
 
+        // Use conventional OpenGL texture coordinates here. SurfaceTexture's
+        // getTransformMatrix() already maps them to the producer's correct orientation;
+        // manually flipping V as well can invert WebView output on VirtualDisplay.
         val data = floatArrayOf(
-            -1f,-1f,0f,1f, 1f,-1f,1f,1f, -1f,1f,0f,0f,
-            -1f,1f,0f,0f, 1f,-1f,1f,1f, 1f,1f,1f,0f
+            -1f,-1f,0f,0f, 1f,-1f,1f,0f, -1f,1f,0f,1f,
+            -1f,1f,0f,1f, 1f,-1f,1f,0f, 1f,1f,1f,1f
         )
         vertices = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         vertices.put(data).position(0)
