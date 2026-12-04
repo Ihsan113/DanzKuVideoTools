@@ -2,8 +2,6 @@ package id.danzku.motionstudio
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -19,14 +17,12 @@ import android.os.Looper
 import android.view.Surface
 import android.view.View
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 data class RenderResult(
     val file: File,
@@ -88,7 +84,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
 
         if (outputFormat == "MP4" && codec != "VP9") {
             onProgress(0, "Preflight hardware · menguji pipeline Surface dan finalisasi MP4")
-            val probeFrames = minOf(6, (seconds * fps).coerceAtLeast(1))
+            val probeFrames = minOf(2, (seconds * fps).coerceAtLeast(1))
             val probe = try {
                 renderHardware(
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
@@ -140,12 +136,20 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         require(bitrate in 500_000..100_000_000) { "Bitrate harus antara 0,5–100 Mbps" }
         require(mime == MediaFormat.MIMETYPE_VIDEO_AVC || mime == MediaFormat.MIMETYPE_VIDEO_HEVC) { "Codec belum didukung" }
 
-        waitForHtml(html)
-        val oldSize = resizeWebView(width, height)
+        val frameCapture = WebViewFrameCapture(webView)
+        val oldSize: Pair<Int, Int>
+        try {
+            frameCapture.loadHtml(html)
+            oldSize = frameCapture.resize(width, height)
+        } catch (setupError: Throwable) {
+            frameCapture.release()
+            throw setupError
+        }
         val frame = try {
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         } catch (oom: OutOfMemoryError) {
-            restoreWebView(oldSize.first, oldSize.second)
+            frameCapture.restoreSize(oldSize.first, oldSize.second)
+            frameCapture.release()
             throw IllegalStateException("RAM tidak cukup untuk frame " + width + "×" + height + ". Tutup aplikasi lain atau turunkan resolusi.", oom)
         }
 
@@ -175,8 +179,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             val info = MediaCodec.BufferInfo()
             for (index in 0 until totalFrames) {
                 val ptsUs = index * 1_000_000L / fps
-                seekAnimation(index.toDouble() / fps * playbackSpeed)
-                captureFrame(frame)
+                frameCapture.captureFrame(index.toDouble() / fps * playbackSpeed, frame)
                 egl.drawFrame(frame, ptsUs * 1000L)
                 val state = drain(codec, muxer, info, false, trackIndex, muxerStarted)
                 trackIndex = state.track
@@ -222,7 +225,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             try { if (muxerStarted) muxer?.stop() } catch (_: Throwable) { }
             try { muxer?.release() } catch (_: Throwable) { }
             frame.recycle()
-            restoreWebView(oldSize.first, oldSize.second)
+            frameCapture.restoreSize(oldSize.first, oldSize.second)
+            frameCapture.release()
         }
     }
 
@@ -231,7 +235,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
     private fun createSurfaceEncoder(
         width: Int, height: Int, fps: Int, bitrate: Int, mime: String
     ): EncoderChoice {
-        data class Candidate(val info: MediaCodecInfo, val hw: Boolean, val advertised: Boolean)
+        data class Candidate(val info: MediaCodecInfo, val hw: Boolean, val advertised: Boolean, val bitrateMode: Int)
         val candidates = mutableListOf<Candidate>()
         for (info in MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos) {
             if (!info.isEncoder || info.supportedTypes.none { it.equals(mime, true) }) continue
@@ -241,10 +245,21 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 val video = caps.videoCapabilities ?: continue
                 val sizeRateOk = video.areSizeAndRateSupported(width, height, fps.toDouble())
                 val bitrateOk = try { video.bitrateRange.contains(bitrate) } catch (_: Throwable) { true }
-                if (!bitrateOk && sizeRateOk) continue
+                if (!sizeRateOk || !bitrateOk) continue
+
+                val encoderCaps = caps.encoderCapabilities
+                val bitrateMode = when {
+                    encoderCaps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR) ->
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+                    encoderCaps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) ->
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+                    encoderCaps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ) ->
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ
+                    else -> continue
+                }
                 val hw = if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else
                     !(info.name.startsWith("OMX.google.", true) || info.name.startsWith("c2.android.", true))
-                candidates.add(Candidate(info, hw, sizeRateOk))
+                candidates.add(Candidate(info, hw, true, bitrateMode))
             } catch (_: Throwable) { }
         }
         if (candidates.isEmpty()) {
@@ -266,7 +281,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                    setInteger(MediaFormat.KEY_BITRATE_MODE, candidate.bitrateMode)
                 }
                 mediaCodec = MediaCodec.createByCodecName(candidate.info.name)
                 mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -286,76 +301,6 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
     }
 
     private data class DrainState(val track: Int, val started: Boolean, val eos: Boolean)
-
-    private fun waitForHtml(html: String) {
-        val latch = CountDownLatch(1)
-        main.post {
-            webView.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) { latch.countDown() }
-            }
-            webView.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
-        }
-        if (!latch.await(30, TimeUnit.SECONDS)) throw IllegalStateException("HTML tidak selesai dimuat dalam 30 detik")
-        Thread.sleep(350)
-    }
-
-    private fun resizeWebView(width: Int, height: Int): Pair<Int, Int> {
-        val value = AtomicReference<Pair<Int, Int>?>(null)
-        val latch = CountDownLatch(1)
-        main.post {
-            value.set(webView.width.coerceAtLeast(1) to webView.height.coerceAtLeast(1))
-            webView.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            )
-            webView.layout(0, 0, width, height)
-            latch.countDown()
-        }
-        if (!latch.await(10, TimeUnit.SECONDS)) throw IllegalStateException("WebView gagal diukur")
-        return value.get() ?: throw IllegalStateException("Ukuran WebView tidak tersedia")
-    }
-
-    private fun restoreWebView(width: Int, height: Int) {
-        val latch = CountDownLatch(1)
-        main.post {
-            webView.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-            )
-            webView.layout(0, 0, width, height)
-            latch.countDown()
-        }
-        latch.await(5, TimeUnit.SECONDS)
-    }
-
-    private fun seekAnimation(time: Double) {
-        val latch = CountDownLatch(1)
-        main.post {
-            try {
-                val script = "(function(t){try{document.getAnimations({subtree:true}).forEach(function(a){try{a.pause();a.currentTime=t*1000;}catch(e){}});window.__DANZKU_RENDER_TIME__=t;window.dispatchEvent(new CustomEvent('danzku:frame',{detail:{time:t}}));}catch(e){}return true;})(" + time + ");"
-                webView.evaluateJavascript(script) { latch.countDown() }
-            } catch (_: Throwable) { latch.countDown() }
-        }
-        if (!latch.await(5, TimeUnit.SECONDS)) throw IllegalStateException("Timeout mengatur animasi HTML")
-    }
-
-    private fun captureFrame(bitmap: Bitmap) {
-        val latch = CountDownLatch(1)
-        val error = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
-        val canvas = Canvas(bitmap)
-        main.post {
-            try {
-                canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
-                webView.draw(canvas)
-            } catch (t: Throwable) {
-                error.set(t)
-            } finally {
-                latch.countDown()
-            }
-        }
-        if (!latch.await(20, TimeUnit.SECONDS)) throw IllegalStateException("Timeout mengambil frame dari HTML")
-        error.get()?.let { throw IllegalStateException("Gagal menggambar frame HTML", it) }
-    }
 
     private fun drain(
         codec: MediaCodec, muxer: MediaMuxer, info: MediaCodec.BufferInfo,
