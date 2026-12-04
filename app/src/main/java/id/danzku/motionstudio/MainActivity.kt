@@ -2442,7 +2442,6 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val preset = getEncodePreset()
         val cpuThreads = getCpuThreads()
         prefs.edit().putString("html", rawHtml).apply()
-        preview.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
         setRendering(true, if (selectedRenderEngine == "Software") "Menyiapkan CPU software encoder…" else "Preflight hardware encoder…")
 
         thread(name = "danzku-local-render") {
@@ -2659,11 +2658,11 @@ RESPONSIVE CANVAS RULES — MUST FOLLOW
 9. Use one coordinate system for the complete scene and ensure the scene still composes correctly when width/height or aspect ratio changes.
 
 DETERMINISTIC ANIMATION RULES FOR VIDEO RENDERING
-1. Implement a renderAt(timeSeconds) function that updates the entire scene from an absolute time value.
-2. Listen for the custom event "danzku:frame". Read event.detail.time as seconds and call renderAt(event.detail.time).
+1. Expose a synchronous window.renderAt(timeSeconds) function that updates the entire scene from an absolute time value; it must not depend on elapsed wall-clock time.
+2. Listen for the custom event "danzku:frame". Read event.detail.time as seconds and call renderAt(event.detail.time) immediately, without waiting for a timer.
 3. Also read window.__DANZKU_RENDER_TIME__ on startup so the scene can be rendered at a specific timestamp.
-4. Do not rely on setInterval, random timing, network responses, or wall-clock time to decide the animation state. If randomness is needed, use a fixed seed.
-5. requestAnimationFrame may be used for normal browser preview only; the renderAt(timeSeconds) function must still reproduce the exact same visual frame when called repeatedly with the same time.
+4. Do not rely on setInterval, random timing, network responses, asynchronous image/font loading, or wall-clock time to decide animation state. If randomness is needed, use a fixed seed.
+5. requestAnimationFrame may be used for normal browser preview only; renderAt(timeSeconds) must synchronously reproduce the exact same visual frame whenever the same time is supplied.
 6. Make every important animated element derive its position, opacity, rotation, or scale from the supplied absolute time. Do not make the output depend on how quickly the phone captures frames.
 
 QUALITY RULES
