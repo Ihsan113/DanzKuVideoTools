@@ -135,8 +135,16 @@ internal class WebViewSurfaceCapture(
                 exportPresentation.window?.setLayout(width, height)
                 exportPresentation.window?.decorView?.setBackgroundColor(Color.TRANSPARENT)
 
+                val windowFlags = exportPresentation.window?.attributes?.flags ?: 0
+                val hardwareFlagEnabled =
+                    (windowFlags and WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0
                 if (!exportWebView.isHardwareAccelerated) {
-                    throw IllegalStateException("WebView ekspor tidak memperoleh hardware acceleration")
+                    throw IllegalStateException(
+                        "WebView ekspor tidak memperoleh hardware acceleration" +
+                            " · windowFlag=$hardwareFlagEnabled" +
+                            " · attached=${exportWebView.isAttachedToWindow}" +
+                            " · display=${display.display.name}"
+                    )
                 }
                 exportWebView.measure(
                     View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
