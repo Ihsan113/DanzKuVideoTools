@@ -128,8 +128,16 @@ internal class WebViewImageReaderCapture(
                 dialog.show()
                 dialog.window?.setLayout(width, height)
                 dialog.window?.decorView?.setBackgroundColor(Color.TRANSPARENT)
+                val windowFlags = dialog.window?.attributes?.flags ?: 0
+                val hardwareFlagEnabled =
+                    (windowFlags and WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0
                 if (!view.isHardwareAccelerated) {
-                    throw IllegalStateException("WebView software capture tidak memperoleh hardware acceleration")
+                    throw IllegalStateException(
+                        "WebView software capture tidak memperoleh hardware acceleration" +
+                            " · windowFlag=$hardwareFlagEnabled" +
+                            " · attached=${view.isAttachedToWindow}" +
+                            " · display=${display.display.name}"
+                    )
                 }
                 view.measure(
                     View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
