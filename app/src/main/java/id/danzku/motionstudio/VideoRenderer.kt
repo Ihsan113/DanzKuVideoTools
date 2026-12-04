@@ -393,6 +393,10 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+            width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
+        )
         GLES20.glViewport(0, 0, width, height)
     }
 
@@ -402,7 +406,7 @@ private class EglSurfaceRenderer(surface: Surface, private val width: Int, priva
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
         GLES20.glUniform1i(textureHandle, 0)
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(posHandle)
