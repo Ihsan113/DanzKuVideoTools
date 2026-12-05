@@ -518,12 +518,12 @@ p{
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Panduan Editor")
                     .setMessage(
-                        "DanzKu mengedit proyek animasi berbasis HTML, CSS, dan JavaScript.\\n\\n" +
-                            "• Preview menampilkan halaman HTML aktif.\\n" +
-                            "• Play, Reset, dan timeline mengontrol waktu animasi.\\n" +
-                            "• Canvas mengatur resolusi, rasio, background, durasi, dan kecepatan.\\n" +
-                            "• Kode untuk mengimpor, menghapus, atau mengedit source HTML.\\n" +
-                            "• Prompt AI membantu menyusun instruksi visual.\\n" +
+                        "DanzKu mengedit proyek animasi berbasis HTML, CSS, dan JavaScript.\n\n" +
+                            "• Preview menampilkan halaman HTML aktif.\n" +
+                            "• Play, Reset, dan timeline mengontrol waktu animasi.\n" +
+                            "• Canvas mengatur resolusi, rasio, background, durasi, dan kecepatan.\n" +
+                            "• Kode untuk mengimpor, menghapus, atau mengedit source HTML.\n" +
+                            "• Prompt AI membantu menyusun instruksi visual.\n" +
                             "• Ekspor membuka pengaturan codec dan mesin render lokal."
                     )
                     .setPositiveButton("Mengerti", null)
@@ -1002,34 +1002,51 @@ p{
             }
         }
 
-        fun addEditorTool(iconRes: Int, title: String, selected: Boolean = false, action: () -> Unit) {
+        val editorToolItems = mutableMapOf<String, Triple<LinearLayout, ImageView, TextView>>()
+
+        fun selectEditorTool(selectedTitle: String) {
+            editorToolItems.forEach { (title, item) ->
+                val selected = title == selectedTitle
+                item.first.background = rounded(
+                    if (selected) Color.rgb(31, 56, 57) else Color.TRANSPARENT,
+                    12
+                )
+                item.second.imageTintList = ColorStateList.valueOf(if (selected) cyan else textSecondary)
+                item.third.setTextColor(if (selected) cyan else textSecondary)
+            }
+        }
+
+        fun addEditorTool(iconRes: Int, title: String, action: () -> Unit) {
             val tool = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(2), dp(5), dp(2), dp(4))
-                background = rounded(
-                    if (selected) Color.rgb(31, 56, 57) else Color.TRANSPARENT,
-                    12
-                )
+                background = rounded(Color.TRANSPARENT, 12)
                 isClickable = true
                 isFocusable = true
                 contentDescription = title
-                setOnClickListener { action() }
             }
-            tool.addView(
-                iconView(iconRes, 21, if (selected) cyan else textSecondary),
-                LinearLayout.LayoutParams(dp(25), dp(25)).apply { gravity = Gravity.CENTER }
-            )
-            tool.addView(space(3))
-            tool.addView(label(title, 9, if (selected) cyan else textSecondary, true).apply {
+            val toolIcon = iconView(iconRes, 21, textSecondary)
+            val toolLabel = label(title, 9, textSecondary, true).apply {
                 gravity = Gravity.CENTER
                 isSingleLine = true
                 maxLines = 1
-            })
+            }
+            tool.addView(
+                toolIcon,
+                LinearLayout.LayoutParams(dp(25), dp(25)).apply { gravity = Gravity.CENTER }
+            )
+            tool.addView(space(3))
+            tool.addView(toolLabel)
+            editorToolItems[title] = Triple(tool, toolIcon, toolLabel)
+            tool.setOnClickListener {
+                selectEditorTool(title)
+                action()
+            }
             editorToolDock.addView(tool, LinearLayout.LayoutParams(0, -1, 1f))
         }
 
-        addEditorTool(R.drawable.ic_sliders, "Canvas", selected = true) {
+        addEditorTool(R.drawable.ic_sliders, "Canvas") {
             page.first.post { page.first.smoothScrollTo(0, projectCard.top) }
         }
         addEditorTool(R.drawable.ic_code, "Kode") {
@@ -1048,6 +1065,7 @@ p{
         addEditorTool(R.drawable.ic_clapperboard, "Ekspor") {
             navigateTo("export")
         }
+        selectEditorTool("Canvas")
 
         workspace.addView(page.first, LinearLayout.LayoutParams(-1, 0, 1f))
         workspace.addView(editorToolDock, LinearLayout.LayoutParams(-1, dp(70)))
