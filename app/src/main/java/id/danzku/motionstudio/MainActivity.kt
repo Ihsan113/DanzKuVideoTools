@@ -53,7 +53,6 @@ class MainActivity : Activity() {
     private lateinit var previewViewport: FrameLayout
     private lateinit var previewRatioBadge: TextView
     private lateinit var editorCanvasSummary: TextView
-    private lateinit var promptProjectSummary: TextView
     private var previewFullscreenDialog: Dialog? = null
     private var fullscreenPlayPauseButton: android.widget.ImageButton? = null
     private var fullscreenTimeLabel: TextView? = null
@@ -107,26 +106,12 @@ class MainActivity : Activity() {
     private lateinit var speedValueLabel: TextView
     private lateinit var bgHsvPicker: HsvColorPickerView
     private val ratioCardTiles = mutableMapOf<String, LinearLayout>()
-    private lateinit var promptIdeaInput: EditText
+    private var lastSolidColor = "#071321"
+    private val undoStack = ArrayDeque<MotionProjectSettings>()
+    private val redoStack = ArrayDeque<MotionProjectSettings>()
+    private lateinit var undoButton: Button
+    private lateinit var redoButton: Button
     private lateinit var promptOutputInput: EditText
-    private lateinit var promptCustomWidthInput: EditText
-    private lateinit var promptCustomHeightInput: EditText
-    private lateinit var promptRatioNumeratorInput: EditText
-    private lateinit var promptRatioDenominatorInput: EditText
-    private lateinit var promptBackgroundHexInput: EditText
-    private lateinit var promptBackgroundPreview: View
-    private lateinit var promptDurationSeek: android.widget.SeekBar
-    private lateinit var promptDurationLabel: TextView
-    private lateinit var promptSpeedInput: EditText
-    private lateinit var promptCustomSizeRow: LinearLayout
-    private lateinit var promptCustomRatioRow: LinearLayout
-    private lateinit var promptCustomSpeedRow: LinearLayout
-    private var promptVisualStyle = "3D modern"
-    private var promptMood = "Premium"
-    private var promptMotion = "Smooth cinematic"
-    private var promptCamera = "Push-in halus"
-    private var promptLighting = "Soft studio"
-    private var promptTypography = "Minimal"
     private var selectedPromptTemplate = "Motion graphics modern"
     private val previewHandler = Handler(Looper.getMainLooper())
     private var previewIsPlaying = false
@@ -371,7 +356,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.10.4", 10, textSecondary, true).apply {
+        val version = label("v0.10.7", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -718,12 +703,9 @@ p{
             toolStrip.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
         }
         addQuickTool(R.drawable.ic_sparkles, "Prompt") { navigateTo("prompt") }
-        addQuickTool(R.drawable.ic_code, "Editor") { navigateTo("editor") }
-        addQuickTool(R.drawable.ic_upload, "Impor") {
-            navigateTo("editor")
-            importHtml()
-        }
-        addQuickTool(R.drawable.ic_clapperboard, "Ekspor") { navigateTo("export") }
+        addQuickTool(R.drawable.ic_code, "Editor") { showSelectDraftSheet(forExport = false) }
+        addQuickTool(R.drawable.ic_upload, "Impor") { showNewProjectSheet(importAfterCreate = true) }
+        addQuickTool(R.drawable.ic_clapperboard, "Ekspor") { showSelectDraftSheet(forExport = true) }
         content.addView(toolStrip)
         content.addView(space(10))
 
@@ -731,26 +713,6 @@ p{
             navigateTo("settings")
         }, LinearLayout.LayoutParams(-1, dp(60)))
         content.addView(space(18))
-
-        content.addView(sectionTitle("Preset cepat", "SATU KETUKAN"))
-        content.addView(space(10))
-        val presets = horizontal()
-        presets.addView(homePreset("Fast", "720p · 30 FPS", "8 Mbps", accentEnd) {
-            applyPreset("Fast")
-            navigateTo("export")
-        }, LinearLayout.LayoutParams(0, dp(96), 1f))
-        presets.addView(spaceWidth(9))
-        presets.addView(homePreset("Balanced", "1080p · 30 FPS", "12 Mbps", textPrimary) {
-            applyPreset("Balanced")
-            navigateTo("export")
-        }, LinearLayout.LayoutParams(0, dp(96), 1f))
-        presets.addView(spaceWidth(9))
-        presets.addView(homePreset("Quality", "4K · 30 FPS", "35 Mbps", warn) {
-            applyPreset("Quality")
-            navigateTo("export")
-        }, LinearLayout.LayoutParams(0, dp(96), 1f))
-        content.addView(presets)
-        content.addView(space(20))
 
         content.addView(sectionTitleAction("Proyek terbaru", "Lihat semua  ›") {
             navigateTo("projects")
@@ -762,8 +724,39 @@ p{
         return page.first
     }
 
+    private fun updateUndoRedoButtons() {
+        if (::undoButton.isInitialized) {
+            undoButton.isEnabled = undoStack.isNotEmpty()
+            undoButton.alpha = if (undoStack.isNotEmpty()) 1f else 0.38f
+        }
+        if (::redoButton.isInitialized) {
+            redoButton.isEnabled = redoStack.isNotEmpty()
+            redoButton.alpha = if (redoStack.isNotEmpty()) 1f else 0.38f
+        }
+    }
+
+    private fun applySettingsSnapshot(snapshot: MotionProjectSettings) {
+        projectSettings = snapshot
+        selectedResolution = snapshot.resolution
+        selectedRatio = snapshot.aspectRatio
+        selectedBackgroundMode = snapshot.backgroundMode
+        selectedBackgroundColor = snapshot.backgroundColor
+        selectedVideoSpeed = speedChoiceFor(snapshot.playbackSpeed)
+        syncSharedProjectControls()
+        updateCustomRows()
+        updateBackgroundControls()
+        updatePreviewViewport()
+        updateExportProjectSummary()
+        applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
+        prefs.edit().putString("project_settings", snapshot.toJson().toString()).apply()
+        saveCurrentDraft(refreshUi = false)
+    }
+
     private fun openEditorBottomSheet(title: String, subtitle: String, sheetBody: LinearLayout) {
         activeEditorSheet?.dismiss()
+        val snapshotBefore = projectSettings
+        var committed = false
+
         val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(72, 2, 4, 10))
@@ -804,7 +797,17 @@ p{
         header.addView(titleCol)
         val doneBtn = smallTextButton("✓")
         doneBtn.textSize = 14f
-        doneBtn.setOnClickListener { dialog.dismiss() }
+        doneBtn.setOnClickListener {
+            committed = true
+            if (projectSettings != snapshotBefore) {
+                undoStack.addLast(snapshotBefore)
+                if (undoStack.size > 30) undoStack.removeFirst()
+                redoStack.clear()
+                updateUndoRedoButtons()
+                saveCurrentDraft(refreshUi = true)
+            }
+            dialog.dismiss()
+        }
         header.addView(doneBtn, LinearLayout.LayoutParams(dp(40), dp(34)))
         sheet.addView(header)
         sheet.addView(space(12))
@@ -828,12 +831,143 @@ p{
         dialog.setOnDismissListener {
             (sheetBody.parent as? ViewGroup)?.removeView(sheetBody)
             if (activeEditorSheet == dialog) activeEditorSheet = null
+            if (!committed && projectSettings != snapshotBefore) {
+                applySettingsSnapshot(snapshotBefore)
+            }
         }
         activeEditorSheet = dialog
         dialog.show()
     }
 
-    private fun showNewProjectSheet() {
+    private fun isProjectNameTaken(name: String, excludeDraftId: String = ""): Boolean {
+        val target = name.trim()
+        if (target.isEmpty()) return false
+        val drafts = readDrafts()
+        for (i in 0 until drafts.length()) {
+            val item = drafts.optJSONObject(i) ?: continue
+            if (excludeDraftId.isNotEmpty() && item.optString("id") == excludeDraftId) continue
+            if (item.optString("name", "").trim().equals(target, ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun suggestUniqueProjectName(base: String = "Proyek Motion"): String {
+        if (!isProjectNameTaken(base)) return base
+        var idx = 2
+        while (isProjectNameTaken("$base $idx")) idx++
+        return "$base $idx"
+    }
+
+    private fun showSelectDraftSheet(forExport: Boolean) {
+        val drafts = readDrafts()
+        if (drafts.length() == 0) {
+            if (forExport) {
+                toast("Belum ada draft proyek untuk diekspor")
+                showNewProjectSheet(importAfterCreate = false, customSubtitle = "Belum ada draft. Buat proyek baru terlebih dahulu.")
+            } else {
+                showNewProjectSheet(importAfterCreate = false, customSubtitle = "Belum ada draft tersimpan. Buat proyek pertamamu.")
+            }
+            return
+        }
+
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(170, 2, 4, 10))
+            setOnClickListener { dialog.dismiss() }
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(22))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadii = floatArrayOf(
+                    dp(26).toFloat(), dp(26).toFloat(),
+                    dp(26).toFloat(), dp(26).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(1), strokeColor)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+        sheet.addView(View(this).apply { background = rounded(strokeColor, 4) },
+            LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            })
+        sheet.addView(label(
+            if (forExport) "Pilih Proyek untuk Diekspor" else "Pilih Draft Proyek",
+            18, textPrimary, true
+        ))
+        sheet.addView(space(4))
+        sheet.addView(label(
+            if (forExport) "Ketuk salah satu draft di bawah untuk langsung masuk ke pengaturan ekspor."
+            else "Ketuk draft untuk melanjutkan edit di Editor atau buat proyek baru.",
+            11, textSecondary, false
+        ))
+        sheet.addView(space(12))
+
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (i in 0 until drafts.length()) {
+            val d = drafts.optJSONObject(i) ?: continue
+            val row = horizontal().apply {
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = ripple(bordered(fieldColor, 14, strokeColor), 14)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    openDraft(d, targetTab = if (forExport) "export" else "editor")
+                }
+            }
+            row.addView(iconBox(if (forExport) R.drawable.ic_clapperboard else R.drawable.ic_code, 40, 18))
+            val copy = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, dp(8), 0)
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            copy.addView(label(d.optString("name", "Proyek Motion"), 13, textPrimary, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val st = d.optJSONObject("settings")
+            val ratio = st?.optString("aspectRatio", "16:9") ?: "16:9"
+            val dur = st?.optInt("durationSeconds", 8) ?: 8
+            copy.addView(space(3))
+            copy.addView(label("$ratio · ${dur}s · " +
+                android.text.format.DateFormat.format("dd MMM, HH:mm", d.optLong("updatedAt")).toString(),
+                10, textSecondary, false))
+            row.addView(copy)
+            row.addView(iconView(R.drawable.ic_chevron_right, 18, textSecondary))
+            listCol.addView(row)
+            listCol.addView(space(8))
+        }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listCol, FrameLayout.LayoutParams(-1, -2))
+        }
+        sheet.addView(scroll, LinearLayout.LayoutParams(-1, dp(250)))
+        sheet.addView(space(8))
+        if (!forExport) {
+            sheet.addView(button("+ Buat Proyek Baru", true).apply {
+                setOnClickListener {
+                    dialog.dismiss()
+                    showNewProjectSheet(importAfterCreate = false)
+                }
+            }, LinearLayout.LayoutParams(-1, dp(46)))
+        }
+
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        dialog.show()
+    }
+
+    private fun showNewProjectSheet(importAfterCreate: Boolean = false, customSubtitle: String? = null) {
         val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(175, 2, 4, 10))
@@ -859,16 +993,25 @@ p{
                 gravity = Gravity.CENTER_HORIZONTAL
                 bottomMargin = dp(14)
             })
-        sheet.addView(label("Buat Proyek Baru", 19, textPrimary, true))
+        sheet.addView(label(
+            if (importAfterCreate) "Impor HTML ke Proyek Baru" else "Buat Proyek Baru",
+            19, textPrimary, true
+        ))
         sheet.addView(space(4))
-        sheet.addView(label("Beri nama proyek lalu pilih rasio kanvas sebelum masuk ke editor.", 11, textSecondary, false))
+        sheet.addView(label(
+            customSubtitle ?: if (importAfterCreate)
+                "Beri nama proyek unik, lalu pilih file .html dari perangkat."
+            else
+                "Beri nama proyek unik, pilih rasio kanvas dan preset awal.",
+            11, textSecondary, false
+        ))
         sheet.addView(space(14))
 
-        sheet.addView(label("Nama proyek", 11, textSecondary, true))
+        sheet.addView(label("Nama proyek (harus unik)", 11, textSecondary, true))
         sheet.addView(space(6))
         val nameInput = EditText(this).apply {
             hint = "Mis. Motion Promo 4K"
-            setText(currentProjectName)
+            setText(suggestUniqueProjectName("Proyek Motion"))
             setTextColor(textPrimary)
             setHintTextColor(textSecondary)
             textSize = 14f
@@ -877,7 +1020,28 @@ p{
             background = fieldBg(14)
         }
         sheet.addView(nameInput, LinearLayout.LayoutParams(-1, dp(46)))
-        sheet.addView(space(14))
+        val nameWarning = label("", 10, danger, true).apply {
+            visibility = View.GONE
+            setPadding(dp(2), dp(5), 0, 0)
+        }
+        sheet.addView(nameWarning)
+        nameInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val txt = s?.toString()?.trim().orEmpty()
+                if (txt.isEmpty()) {
+                    nameWarning.text = "Nama proyek tidak boleh kosong."
+                    nameWarning.visibility = View.VISIBLE
+                } else if (isProjectNameTaken(txt)) {
+                    nameWarning.text = "Nama "$txt" sudah dipakai. Gunakan nama lain."
+                    nameWarning.visibility = View.VISIBLE
+                } else {
+                    nameWarning.visibility = View.GONE
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        sheet.addView(space(12))
 
         sheet.addView(label("Aspect ratio cepat", 11, textSecondary, true))
         sheet.addView(space(7))
@@ -912,49 +1076,95 @@ p{
         }
         updateQuickRatioUi()
         sheet.addView(ratioRow)
+        sheet.addView(space(12))
+
+        sheet.addView(label("Preset render cepat", 11, textSecondary, true))
+        sheet.addView(space(7))
+        var chosenPreset = when (selectedResolution) {
+            "720p" -> "Fast"
+            "4K" -> "Quality"
+            else -> "Balanced"
+        }
+        val presetRow = horizontal()
+        val presetBtns = mutableMapOf<String, Button>()
+        fun updateQuickPresetUi() {
+            presetBtns.forEach { (pName, b) ->
+                val active = pName == chosenPreset
+                b.setTextColor(if (active) accentOn else textPrimary)
+                b.background = chipBackground(active)
+            }
+        }
+        listOf(
+            "Fast" to "Fast · 720p",
+            "Balanced" to "Balanced · 1080p",
+            "Quality" to "Quality · 4K"
+        ).forEach { (pKey, pLabel) ->
+            val b = Button(this).apply {
+                text = pLabel
+                textSize = 11f
+                isAllCaps = false
+                setTypeface(typeface, Typeface.BOLD)
+                minWidth = 0
+                minimumHeight = dp(38)
+                stateListAnimator = null
+                setOnClickListener {
+                    chosenPreset = pKey
+                    updateQuickPresetUi()
+                }
+            }
+            presetBtns[pKey] = b
+            presetRow.addView(b, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                if (presetRow.childCount > 0) marginStart = dp(6)
+            })
+        }
+        updateQuickPresetUi()
+        sheet.addView(presetRow)
         sheet.addView(space(18))
 
-        val startBtn = button("Mulai Edit  →", true).apply {
-            textSize = 14f
-            setOnClickListener {
-                if (currentDraftId.isNotBlank()) saveCurrentDraft(refreshUi = false)
-                val entered = nameInput.text.toString().trim()
-                currentDraftId = "draft_" + System.currentTimeMillis()
-                currentProjectName = if (entered.isNotEmpty()) entered else "Proyek Motion"
-                if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
-                if (::editor.isInitialized) editor.setText(sampleHtml)
-                selectedRatio = chosenRatio
-                setChoice("ratio", chosenRatio)
-                updateCustomRows()
-                updatePreviewViewport()
-                saveProjectSettings()
-                saveCurrentDraft(refreshUi = true)
-                refreshPreview()
-                dialog.dismiss()
-                navigateTo("editor")
+        fun commitNewProject(doImport: Boolean) {
+            val entered = nameInput.text.toString().trim()
+            if (entered.isEmpty()) {
+                nameWarning.text = "Nama proyek tidak boleh kosong."
+                nameWarning.visibility = View.VISIBLE
+                toast("Isi nama proyek terlebih dahulu")
+                return
             }
+            if (isProjectNameTaken(entered)) {
+                nameWarning.text = "Nama "$entered" sudah dipakai. Gunakan nama lain."
+                nameWarning.visibility = View.VISIBLE
+                toast("Nama proyek sudah ada, gunakan nama berbeda")
+                return
+            }
+            if (currentDraftId.isNotBlank()) saveCurrentDraft(refreshUi = false)
+            applyPreset(chosenPreset, showToast = false)
+            currentDraftId = "draft_" + System.currentTimeMillis()
+            currentProjectName = entered
+            if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
+            if (!doImport && ::editor.isInitialized) editor.setText(sampleHtml)
+            selectedRatio = chosenRatio
+            setChoice("ratio", chosenRatio)
+            updateCustomRows()
+            updatePreviewViewport()
+            saveProjectSettings()
+            saveCurrentDraft(refreshUi = true)
+            if (!doImport) refreshPreview()
+            dialog.dismiss()
+            navigateTo("editor")
+            if (doImport) importHtml()
+        }
+
+        val startBtn = button(if (importAfterCreate) "Pilih File .html  →" else "Mulai Edit  →", true).apply {
+            textSize = 14f
+            setOnClickListener { commitNewProject(doImport = importAfterCreate) }
         }
         sheet.addView(startBtn, LinearLayout.LayoutParams(-1, dp(48)))
-        sheet.addView(space(8))
-        val importBtn = button("Impor File .html ke Proyek", false).apply {
-            setOnClickListener {
-                if (currentDraftId.isNotBlank()) saveCurrentDraft(refreshUi = false)
-                val entered = nameInput.text.toString().trim()
-                currentDraftId = "draft_" + System.currentTimeMillis()
-                currentProjectName = if (entered.isNotEmpty()) entered else "Proyek Motion"
-                if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
-                selectedRatio = chosenRatio
-                setChoice("ratio", chosenRatio)
-                updateCustomRows()
-                updatePreviewViewport()
-                saveProjectSettings()
-                saveCurrentDraft(refreshUi = true)
-                dialog.dismiss()
-                navigateTo("editor")
-                importHtml()
+        if (!importAfterCreate) {
+            sheet.addView(space(8))
+            val importBtn = button("Impor File .html ke Proyek", false).apply {
+                setOnClickListener { commitNewProject(doImport = true) }
             }
+            sheet.addView(importBtn, LinearLayout.LayoutParams(-1, dp(44)))
         }
-        sheet.addView(importBtn, LinearLayout.LayoutParams(-1, dp(44)))
 
         root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         dialog.setContentView(root)
@@ -1107,15 +1317,34 @@ p{
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
         val transportRow = horizontal()
-        val resetBtn = smallTextButton("↺")
-        resetBtn.contentDescription = "Reset preview"
-        resetBtn.setOnClickListener { stopPreview() }
-        transportRow.addView(resetBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
+        undoButton = smallTextButton("↶").apply {
+            textSize = 15f
+            contentDescription = "Undo perubahan"
+            setOnClickListener {
+                if (undoStack.isNotEmpty()) {
+                    redoStack.addLast(projectSettings)
+                    val prev = undoStack.removeLast()
+                    applySettingsSnapshot(prev)
+                    updateUndoRedoButtons()
+                }
+            }
+        }
+        transportRow.addView(undoButton, LinearLayout.LayoutParams(dp(38), dp(34)))
         transportRow.addView(spaceWidth(6))
-        val refreshBtn = smallTextButton("⟳")
-        refreshBtn.contentDescription = "Muat ulang preview HTML"
-        refreshBtn.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
-        transportRow.addView(refreshBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
+        redoButton = smallTextButton("↷").apply {
+            textSize = 15f
+            contentDescription = "Redo perubahan"
+            setOnClickListener {
+                if (redoStack.isNotEmpty()) {
+                    undoStack.addLast(projectSettings)
+                    val next = redoStack.removeLast()
+                    applySettingsSnapshot(next)
+                    updateUndoRedoButtons()
+                }
+            }
+        }
+        transportRow.addView(redoButton, LinearLayout.LayoutParams(dp(38), dp(34)))
+        updateUndoRedoButtons()
 
         transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         previewPlayPauseButton = android.widget.ImageButton(this).apply {
@@ -1245,42 +1474,58 @@ p{
         ratioNumerator.addTextChangedListener(ratioProjectWatcher)
         ratioDenominator.addTextChangedListener(ratioProjectWatcher)
 
-        // Sheet 2: Background + Modern HSV Color Picker
+        // Sheet 2: Background + Modern HSV Color Picker (Live Preview without reload!)
         val bgSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val solidColorSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun syncBgSectionVisibility() {
+            solidColorSection.visibility = if (selectedBackgroundMode == "Solid") View.VISIBLE else View.GONE
+        }
+
         addChoiceGroup(
             bgSheetBody, "backgroundMode",
             listOf("Original", "Solid", "Green Screen"),
             selectedBackgroundMode
-        ) {
-            selectedBackgroundMode = it
-            if (it == "Green Screen" && selectedBackgroundColor == "#071321") {
+        ) { mode ->
+            selectedBackgroundMode = mode
+            if (mode == "Green Screen") {
+                if (selectedBackgroundColor != "#00FF00") {
+                    lastSolidColor = selectedBackgroundColor
+                }
                 selectedBackgroundColor = "#00FF00"
                 backgroundHexInput.setText(selectedBackgroundColor)
                 backgroundColorPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 10)
                 if (::bgHsvPicker.isInitialized) bgHsvPicker.setHexColor(selectedBackgroundColor)
+            } else if (mode == "Solid" && selectedBackgroundColor == "#00FF00") {
+                selectedBackgroundColor = lastSolidColor
+                backgroundHexInput.setText(selectedBackgroundColor)
+                backgroundColorPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 10)
+                if (::bgHsvPicker.isInitialized) bgHsvPicker.setHexColor(selectedBackgroundColor)
             }
+            syncBgSectionVisibility()
             updateBackgroundControls()
             saveProjectSettings()
-            refreshPreview()
+            applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
         }
         bgSheetBody.addView(space(10))
         bgHsvPicker = HsvColorPickerView(this).apply {
             setHexColor(selectedBackgroundColor)
             onColorChanged = { hex ->
                 selectedBackgroundColor = hex
-                if (selectedBackgroundMode == "Original") {
+                lastSolidColor = hex
+                if (selectedBackgroundMode != "Solid") {
                     selectedBackgroundMode = "Solid"
                     setChoice("backgroundMode", "Solid")
+                    syncBgSectionVisibility()
                     updateBackgroundControls()
                 }
                 backgroundHexInput.setText(hex)
                 backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
                 saveProjectSettings()
-                refreshPreview()
+                applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
             }
         }
-        bgSheetBody.addView(bgHsvPicker, LinearLayout.LayoutParams(-1, dp(148)))
-        bgSheetBody.addView(space(10))
+        solidColorSection.addView(bgHsvPicker, LinearLayout.LayoutParams(-1, dp(148)))
+        solidColorSection.addView(space(10))
 
         val backgroundRow = horizontal()
         backgroundColorPreview = View(this).apply {
@@ -1307,16 +1552,17 @@ p{
                 toast("Gunakan kode HEX seperti #12AEEF")
             } else {
                 selectedBackgroundColor = color
+                lastSolidColor = color
                 backgroundHexInput.setText(color)
                 backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
                 bgHsvPicker.setHexColor(color)
                 saveProjectSettings()
-                refreshPreview()
+                applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
             }
         }
         backgroundRow.addView(spaceWidth(6))
         backgroundRow.addView(applyColor)
-        bgSheetBody.addView(backgroundRow)
+        solidColorSection.addView(backgroundRow)
         val swatches = horizontal()
         listOf("#071321", "#FFFFFF", "#000000", "#00FF00", "#3B82F6", "#F59E0B").forEach { hex ->
             val swatch = View(this).apply {
@@ -1328,19 +1574,22 @@ p{
                 isClickable = true
                 setOnClickListener {
                     selectedBackgroundColor = hex
+                    lastSolidColor = hex
                     backgroundHexInput.setText(hex)
                     backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
                     bgHsvPicker.setHexColor(hex)
                     saveProjectSettings()
-                    refreshPreview()
+                    applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
                 }
             }
             swatches.addView(swatch, LinearLayout.LayoutParams(0, dp(28), 1f).apply {
                 if (swatches.childCount > 0) marginStart = dp(6)
             })
         }
-        bgSheetBody.addView(space(8))
-        bgSheetBody.addView(swatches)
+        solidColorSection.addView(space(8))
+        solidColorSection.addView(swatches)
+        syncBgSectionVisibility()
+        bgSheetBody.addView(solidColorSection)
         backgroundHexInput.addTextChangedListener(projectSettingsWatcher {
             normalizeHexColor(backgroundHexInput.text.toString())?.let { color ->
                 selectedBackgroundColor = color
@@ -1531,382 +1780,26 @@ p{
             cornerRadius = dp(20).toFloat()
             setStroke(dp(1), Color.rgb(45, 62, 95))
         }
-        intro.addView(label("PROMPT STUDIO · VISUAL CONTROLS", 10, accent, true))
+        intro.addView(label("PROMPT MASTER AI", 10, accentEnd, true))
         intro.addView(space(7))
-        intro.addView(label("Atur dengan tombol, prompt jadi otomatis.", 19, textPrimary, true))
+        intro.addView(label("Salin prompt, tempel ke AI.", 20, textPrimary, true))
         intro.addView(space(6))
         intro.addView(label(
-            "Pilih tampilan, gerakan, ukuran, warna, dan durasi di bawah. Prompt akan dirakit otomatis tanpa perlu mengedit instruksi panjang.",
+            "AI akan menanyakan form singkat (konsep, durasi, resolusi, rasio, dan latar) sebelum membuat file HTML siap render di DanzKu Motion Studio.",
             11, textSecondary, false
         ))
-        promptProjectSummary = label("", 10, accent, true).apply {
-            typeface = Typeface.MONOSPACE
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = rounded(Color.rgb(16, 20, 30), 12)
+        intro.addView(space(14))
+        val copyTopBtn = button("Salin Prompt AI", true).apply {
+            textSize = 14f
+            setOnClickListener { copyPromptToClipboard() }
         }
-        intro.addView(space(10))
-        intro.addView(promptProjectSummary)
-        updatePromptProjectSummary()
+        intro.addView(copyTopBtn, LinearLayout.LayoutParams(-1, dp(48)))
         content.addView(intro)
-        content.addView(space(10))
-        val templateCard = card()
-        templateCard.addView(cardHeader(R.drawable.ic_film, "1. Tujuan video", "TEMPLATE"))
-        templateCard.addView(space(8))
-        addChoiceGroup(
-            templateCard, "promptTemplate",
-            listOf("Motion", "Logo", "Typography", "Loop", "Product", "Social"),
-            "Motion"
-        ) { shortName ->
-            selectedPromptTemplate = promptTemplateFullName(shortName)
-            refreshPromptOutput()
-        }
-        content.addView(templateCard)
-        content.addView(space(10))
-
-        val creativeCard = card()
-        creativeCard.addView(cardHeader(R.drawable.ic_sparkles, "2. Tampilan & karakter", "PILIHAN VISUAL"))
-        creativeCard.addView(space(8))
-        creativeCard.addView(label("Gaya visual", 11, textSecondary, true))
-        addChoiceGroup(
-            creativeCard, "promptVisualStyle",
-            listOf("3D modern", "2D vector", "Minimal", "Futuristic", "Paper cut", "Abstract"),
-            promptVisualStyle
-        ) {
-            promptVisualStyle = it
-            refreshPromptOutput()
-        }
-        creativeCard.addView(space(10))
-        creativeCard.addView(label("Suasana", 11, textSecondary, true))
-        addChoiceGroup(
-            creativeCard, "promptMood",
-            listOf("Premium", "Playful", "Luxury", "Tech", "Calm", "Energetic"),
-            promptMood
-        ) {
-            promptMood = it
-            refreshPromptOutput()
-        }
-        creativeCard.addView(space(10))
-        creativeCard.addView(label("Gerakan utama", 11, textSecondary, true))
-        addChoiceGroup(
-            creativeCard, "promptMotion",
-            listOf("Smooth cinematic", "Bounce", "Morphing", "Parallax", "Kinetic", "Seamless loop"),
-            promptMotion
-        ) {
-            promptMotion = it
-            refreshPromptOutput()
-        }
-        creativeCard.addView(space(10))
-        creativeCard.addView(label("Gerakan kamera", 11, textSecondary, true))
-        addChoiceGroup(
-            creativeCard, "promptCamera",
-            listOf("Push-in halus", "Static", "Pan", "Orbit", "Dynamic", "Top-down"),
-            promptCamera
-        ) {
-            promptCamera = it
-            refreshPromptOutput()
-        }
-        creativeCard.addView(space(10))
-        creativeCard.addView(label("Pencahayaan", 11, textSecondary, true))
-        addChoiceGroup(
-            creativeCard, "promptLighting",
-            listOf("Soft studio", "Neon glow", "Dramatic", "Natural", "Rim light", "Flat clean"),
-            promptLighting
-        ) {
-            promptLighting = it
-            refreshPromptOutput()
-        }
-        creativeCard.addView(space(10))
-        creativeCard.addView(label("Teks di dalam video", 11, textSecondary, true))
-        addChoiceGroup(
-            creativeCard, "promptTypography",
-            listOf("Minimal", "Headline", "Logo + title", "Captions", "No text", "Kinetic type"),
-            promptTypography
-        ) {
-            promptTypography = it
-            refreshPromptOutput()
-        }
-        content.addView(creativeCard)
-        content.addView(space(10))
-
-        val canvasCard = card()
-        canvasCard.addView(cardHeader(R.drawable.ic_sliders, "3. Kanvas & output", "SINKRON EDITOR"))
-        canvasCard.addView(space(5))
-        canvasCard.addView(label(
-            "Setelan di sini langsung menjadi setelan proyek yang sama di halaman Editor.",
-            10, textSecondary, false
-        ))
-        canvasCard.addView(space(10))
-        canvasCard.addView(label("Resolusi", 11, textSecondary, true))
-        addChoiceGroup(
-            canvasCard, "promptResolution",
-            listOf("720p", "1080p", "2K", "4K", "Custom"),
-            selectedResolution
-        ) {
-            selectedResolution = it
-            setChoice("resolution", it)
-            promptCustomSizeRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
-            updateCustomRows()
-            updatePreviewViewport()
-            saveProjectSettings()
-            refreshPromptOutput()
-        }
-        promptCustomSizeRow = horizontal().apply {
-            visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
-        }
-        promptCustomWidthInput = numberField("Lebar px", projectSettings.customWidth.toString())
-        promptCustomHeightInput = numberField("Tinggi px", projectSettings.customHeight.toString())
-        promptCustomSizeRow.addView(promptCustomWidthInput, LinearLayout.LayoutParams(0, dp(42), 1f))
-        promptCustomSizeRow.addView(spaceWidth(8))
-        promptCustomSizeRow.addView(promptCustomHeightInput, LinearLayout.LayoutParams(0, dp(42), 1f))
-        canvasCard.addView(space(7))
-        canvasCard.addView(promptCustomSizeRow)
-        val customSizeWatcher = projectSettingsWatcher {
-            if (::customWidth.isInitialized && customWidth.text.toString() != promptCustomWidthInput.text.toString()) {
-                customWidth.setText(promptCustomWidthInput.text.toString())
-            }
-            if (::customHeight.isInitialized && customHeight.text.toString() != promptCustomHeightInput.text.toString()) {
-                customHeight.setText(promptCustomHeightInput.text.toString())
-            }
-            updatePreviewViewport()
-            saveProjectSettings()
-            refreshPromptOutput()
-        }
-        promptCustomWidthInput.addTextChangedListener(customSizeWatcher)
-        promptCustomHeightInput.addTextChangedListener(customSizeWatcher)
-
-        canvasCard.addView(space(12))
-        canvasCard.addView(label("Rasio video", 11, textSecondary, true))
-        addChoiceGroup(
-            canvasCard, "promptRatio",
-            listOf("16:9", "9:16", "1:1", "4:5", "21:9", "Custom"),
-            selectedRatio
-        ) {
-            selectedRatio = it
-            setChoice("ratio", it)
-            promptCustomRatioRow.visibility =
-                if (it == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
-            updateCustomRows()
-            updatePreviewViewport()
-            saveProjectSettings()
-            refreshPromptOutput()
-        }
-        promptCustomRatioRow = horizontal().apply {
-            visibility = if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
-        }
-        promptRatioNumeratorInput = numberField("Rasio lebar", projectSettings.customRatioNumerator.toString())
-        promptRatioDenominatorInput = numberField("Rasio tinggi", projectSettings.customRatioDenominator.toString())
-        promptCustomRatioRow.addView(promptRatioNumeratorInput, LinearLayout.LayoutParams(0, dp(42), 1f))
-        promptCustomRatioRow.addView(spaceWidth(8))
-        promptCustomRatioRow.addView(promptRatioDenominatorInput, LinearLayout.LayoutParams(0, dp(42), 1f))
-        canvasCard.addView(space(7))
-        canvasCard.addView(promptCustomRatioRow)
-        val customRatioWatcher = projectSettingsWatcher {
-            if (::ratioNumerator.isInitialized && ratioNumerator.text.toString() != promptRatioNumeratorInput.text.toString()) {
-                ratioNumerator.setText(promptRatioNumeratorInput.text.toString())
-            }
-            if (::ratioDenominator.isInitialized && ratioDenominator.text.toString() != promptRatioDenominatorInput.text.toString()) {
-                ratioDenominator.setText(promptRatioDenominatorInput.text.toString())
-            }
-            updatePreviewViewport()
-            saveProjectSettings()
-            refreshPromptOutput()
-        }
-        promptRatioNumeratorInput.addTextChangedListener(customRatioWatcher)
-        promptRatioDenominatorInput.addTextChangedListener(customRatioWatcher)
-
-        canvasCard.addView(space(13))
-        canvasCard.addView(label("Mode background", 11, textSecondary, true))
-        addChoiceGroup(
-            canvasCard, "promptBackgroundMode",
-            listOf("Original", "Solid", "Green Screen"),
-            selectedBackgroundMode
-        ) {
-            selectedBackgroundMode = it
-            setChoice("backgroundMode", it)
-            if (it == "Green Screen" && selectedBackgroundColor == "#071321") {
-                selectedBackgroundColor = "#00FF00"
-            }
-            applyPromptBackgroundColor(selectedBackgroundColor, false)
-            promptBackgroundHexInput.isEnabled = it != "Original"
-            updateBackgroundControls()
-            saveProjectSettings()
-            refreshPreview()
-            refreshPromptOutput()
-        }
-        canvasCard.addView(space(8))
-        val colorRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-        promptBackgroundPreview = View(this).apply {
-            background = rounded(parseProjectColor(selectedBackgroundColor), 11)
-        }
-        colorRow.addView(promptBackgroundPreview, LinearLayout.LayoutParams(dp(42), dp(42)))
-        colorRow.addView(spaceWidth(8))
-        promptBackgroundHexInput = EditText(this).apply {
-            hint = "#00FF00"
-            setText(selectedBackgroundColor)
-            setTextColor(textPrimary)
-            setHintTextColor(textSecondary)
-            textSize = 12f
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-            setPadding(dp(11), 0, dp(11), 0)
-            background = fieldBg(11)
-            isEnabled = selectedBackgroundMode != "Original"
-        }
-        colorRow.addView(promptBackgroundHexInput, LinearLayout.LayoutParams(0, dp(42), 1f))
-        colorRow.addView(spaceWidth(7))
-        val applyColor = smallTextButton("Terapkan")
-        applyColor.setOnClickListener {
-            val color = normalizeHexColor(promptBackgroundHexInput.text.toString())
-            if (color == null) {
-                toast("Masukkan HEX seperti #12AEEF")
-            } else {
-                applyPromptBackgroundColor(color, true)
-            }
-        }
-        colorRow.addView(applyColor)
-        canvasCard.addView(colorRow)
-
-        val colorActions = horizontal()
-        val pickerButton = smallTextButton("Pilih warna bebas")
-        pickerButton.setOnClickListener { showPromptColorPicker() }
-        colorActions.addView(pickerButton, LinearLayout.LayoutParams(0, dp(40), 1f))
-        colorActions.addView(spaceWidth(7))
-        val greenButton = smallTextButton("Green")
-        greenButton.setOnClickListener {
-            selectedBackgroundMode = "Green Screen"
-            setChoice("promptBackgroundMode", selectedBackgroundMode)
-            setChoice("backgroundMode", selectedBackgroundMode)
-            applyPromptBackgroundColor("#00FF00", true)
-            promptBackgroundHexInput.isEnabled = true
-        }
-        colorActions.addView(greenButton, LinearLayout.LayoutParams(0, dp(40), 0.55f))
-        canvasCard.addView(space(7))
-        canvasCard.addView(colorActions)
-        val palette = horizontal()
-        listOf("#071321", "#FFFFFF", "#000000", "#00FF00", "#00AEEF", "#FFB000", "#FF4D6D").forEach { hex ->
-            val swatch = View(this).apply {
-                background = GradientDrawable().apply {
-                    setColor(parseProjectColor(hex))
-                    cornerRadius = dp(8).toFloat()
-                    setStroke(dp(1), Color.rgb(71, 95, 140))
-                }
-                isClickable = true
-                contentDescription = "Pilih warna $hex"
-                setOnClickListener { applyPromptBackgroundColor(hex, true) }
-            }
-            palette.addView(swatch, LinearLayout.LayoutParams(0, dp(28), 1f).apply {
-                if (palette.childCount > 0) marginStart = dp(5)
-            })
-        }
-        canvasCard.addView(space(7))
-        canvasCard.addView(palette)
-        canvasCard.addView(space(4))
-        canvasCard.addView(label(
-            "Original mengikuti HTML · Solid memakai warna pilihan · Green Screen memakai hijau chroma key rata.",
-            10, textSecondary, false
-        ))
-        promptBackgroundHexInput.addTextChangedListener(projectSettingsWatcher {
-            normalizeHexColor(promptBackgroundHexInput.text.toString())?.let { hex ->
-                promptBackgroundPreview.background = rounded(parseProjectColor(hex), 11)
-            }
-        })
-
-        canvasCard.addView(space(14))
-        val durationHeader = horizontal()
-        durationHeader.addView(label("Durasi", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        promptDurationLabel = label(projectSettings.durationSeconds.toString() + " detik", 12, accent, true)
-        durationHeader.addView(promptDurationLabel)
-        canvasCard.addView(durationHeader)
-        promptDurationSeek = android.widget.SeekBar(this).apply {
-            max = 29
-            progress = projectSettings.durationSeconds - 1
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(accent)
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val seconds = progress + 1
-                    promptDurationLabel.text = "$seconds detik"
-                    if (::durationSeek.isInitialized) durationSeek.progress = seconds - 1
-                    saveProjectSettings()
-                    updateTimelineDuration()
-                    refreshPromptOutput()
-                }
-                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
-            })
-        }
-        canvasCard.addView(promptDurationSeek)
-
-        canvasCard.addView(space(13))
-        canvasCard.addView(label("Kecepatan animasi", 11, textSecondary, true))
-        addChoiceGroup(
-            canvasCard, "promptSpeed",
-            listOf("0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×", "Custom"),
-            selectedVideoSpeed
-        ) {
-            selectedVideoSpeed = it
-            setChoice("videoSpeed", it)
-            promptCustomSpeedRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
-            if (it != "Custom") {
-                val value = it.replace("×", "")
-                if (speedInput.text.toString() != value) speedInput.setText(value)
-                promptSpeedInput.setText(value)
-            }
-            updateCustomRows()
-            saveProjectSettings()
-            refreshPromptOutput()
-        }
-        promptCustomSpeedRow = horizontal().apply {
-            visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
-        }
-        promptSpeedInput = decimalField("Custom speed 0.25–4.0", projectSettings.playbackSpeed.toString())
-        promptCustomSpeedRow.addView(promptSpeedInput, LinearLayout.LayoutParams(-1, dp(42)))
-        canvasCard.addView(space(7))
-        canvasCard.addView(promptCustomSpeedRow)
-        promptSpeedInput.addTextChangedListener(projectSettingsWatcher {
-            val value = promptSpeedInput.text.toString().toDoubleOrNull()
-            if (value != null && value in 0.25..4.0) {
-                if (::speedInput.isInitialized && speedInput.text.toString() != value.toString()) {
-                    speedInput.setText(value.toString())
-                }
-                saveProjectSettings()
-                refreshPromptOutput()
-            }
-        })
-        content.addView(canvasCard)
-        content.addView(space(10))
-
-        val ideaCard = card()
-        ideaCard.addView(cardHeader(R.drawable.ic_code, "4. Isi ide utama", "OPSIONAL"))
-        ideaCard.addView(space(7))
-        promptIdeaInput = EditText(this).apply {
-            hint = "Contoh: intro brand kopi, logo muncul dari partikel, warna hitam-emas..."
-            setTextColor(textPrimary)
-            setHintTextColor(textSecondary)
-            textSize = 12f
-            gravity = Gravity.TOP or Gravity.START
-            inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            minLines = 3
-            maxLines = 5
-            setPadding(dp(13), dp(12), dp(13), dp(12))
-            background = fieldBg(13)
-            setHorizontallyScrolling(false)
-        }
-        ideaCard.addView(promptIdeaInput, LinearLayout.LayoutParams(-1, dp(104)))
-        promptIdeaInput.addTextChangedListener(projectSettingsWatcher { refreshPromptOutput() })
-        content.addView(ideaCard)
-        content.addView(space(10))
+        content.addView(space(12))
 
         val outputCard = card()
-        outputCard.addView(cardHeader(R.drawable.ic_zap, "5. Prompt otomatis", "SIAP DISALIN"))
-        outputCard.addView(space(5))
-        outputCard.addView(label(
-            "Prompt selalu mengikuti tombol yang kamu pilih. Kolom ini hanya untuk melihat atau penyesuaian opsional.",
-            11, textSecondary, false
-        ))
+        outputCard.addView(cardHeader(R.drawable.ic_code, "Isi prompt master", "SIAP TEMPEL"))
+        outputCard.addView(space(10))
         promptOutputInput = EditText(this).apply {
             setTextColor(textPrimary)
             setHintTextColor(textSecondary)
@@ -1916,166 +1809,23 @@ p{
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            minLines = 12
-            maxLines = 30
+            minLines = 14
+            maxLines = 28
             setPadding(dp(13), dp(13), dp(13), dp(13))
-            background = fieldBg(15)
+            background = fieldBg(14)
             setHorizontallyScrolling(false)
         }
-        outputCard.addView(promptOutputInput, LinearLayout.LayoutParams(-1, dp(320)))
+        outputCard.addView(promptOutputInput, LinearLayout.LayoutParams(-1, dp(380)))
         content.addView(outputCard)
-        content.addView(space(10))
+        content.addView(space(14))
 
-        val actions = horizontal()
-        val generate = button("Perbarui prompt", false).apply {
-            setOnClickListener { refreshPromptOutput(); toast("Prompt diperbarui dari semua pilihan") }
-        }
-        val copy = button("Salin prompt", true).apply {
-            textSize = 13f
-            setOnClickListener { copyPromptToClipboard() }
-        }
-        actions.addView(generate, LinearLayout.LayoutParams(0, dp(48), 0.82f))
-        actions.addView(spaceWidth(8))
-        actions.addView(copy, LinearLayout.LayoutParams(0, dp(48), 1.18f))
-        content.addView(actions)
-        content.addView(space(8))
-        content.addView(label(
-            "Prompt dibuat di perangkat dan disalin ke clipboard. Tidak ada permintaan yang dikirim otomatis ke layanan AI.",
-            10, textSecondary, false
-        ))
-        content.addView(space(16))
-
-        syncPromptControlsFromProjectSettings()
         refreshPromptOutput()
-        refreshHtmlValidationUi()
         return page.first
-    }
-
-    private fun applyPromptBackgroundColor(value: String, refresh: Boolean) {
-        val color = normalizeHexColor(value) ?: return
-        selectedBackgroundColor = color
-        if (::promptBackgroundHexInput.isInitialized && promptBackgroundHexInput.text.toString() != color) {
-            promptBackgroundHexInput.setText(color)
-        }
-        if (::backgroundHexInput.isInitialized && backgroundHexInput.text.toString() != color) {
-            backgroundHexInput.setText(color)
-        }
-        if (::promptBackgroundPreview.isInitialized) {
-            promptBackgroundPreview.background = rounded(parseProjectColor(color), 11)
-        }
-        if (::backgroundColorPreview.isInitialized) {
-            backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
-        }
-        saveProjectSettings()
-        if (refresh) {
-            refreshPreview()
-            refreshPromptOutput()
-        }
-    }
-
-    private fun syncPromptControlsFromProjectSettings() {
-        if (!::promptCustomWidthInput.isInitialized) return
-        setChoice("promptResolution", selectedResolution)
-        setChoice("promptRatio", selectedRatio)
-        setChoice("promptBackgroundMode", selectedBackgroundMode)
-        setChoice("promptSpeed", selectedVideoSpeed)
-        promptCustomWidthInput.setText(projectSettings.customWidth.toString())
-        promptCustomHeightInput.setText(projectSettings.customHeight.toString())
-        promptRatioNumeratorInput.setText(projectSettings.customRatioNumerator.toString())
-        promptRatioDenominatorInput.setText(projectSettings.customRatioDenominator.toString())
-        promptBackgroundHexInput.setText(selectedBackgroundColor)
-        promptBackgroundPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 11)
-        promptBackgroundHexInput.isEnabled = selectedBackgroundMode != "Original"
-        promptCustomSizeRow.visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
-        promptCustomRatioRow.visibility =
-            if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
-        promptDurationSeek.progress = projectSettings.durationSeconds - 1
-        promptDurationLabel.text = projectSettings.durationSeconds.toString() + " detik"
-        promptSpeedInput.setText(projectSettings.playbackSpeed.toString())
-        promptCustomSpeedRow.visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
-    }
-
-    private fun showPromptColorPicker() {
-        val initial = parseProjectColor(selectedBackgroundColor)
-        var chosen = initial
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(6))
-        }
-        val previewColor = View(this).apply {
-            background = rounded(chosen, 13)
-        }
-        panel.addView(previewColor, LinearLayout.LayoutParams(-1, dp(58)))
-        panel.addView(space(10))
-        val redSeek = android.widget.SeekBar(this).apply {
-            max = 255
-            progress = Color.red(initial)
-        }
-        val greenSeek = android.widget.SeekBar(this).apply {
-            max = 255
-            progress = Color.green(initial)
-        }
-        val blueSeek = android.widget.SeekBar(this).apply {
-            max = 255
-            progress = Color.blue(initial)
-        }
-        fun addChannel(name: String, seek: android.widget.SeekBar) {
-            panel.addView(label(name, 11, textSecondary, true))
-            panel.addView(seek)
-            panel.addView(space(5))
-        }
-        addChannel("Merah", redSeek)
-        addChannel("Hijau", greenSeek)
-        addChannel("Biru", blueSeek)
-        val hexLabel = label(selectedBackgroundColor, 13, accent, true)
-        panel.addView(hexLabel)
-        val updateColor = {
-            chosen = Color.rgb(redSeek.progress, greenSeek.progress, blueSeek.progress)
-            previewColor.background = rounded(chosen, 13)
-            hexLabel.text = String.format(
-                java.util.Locale.US, "#%02X%02X%02X",
-                Color.red(chosen), Color.green(chosen), Color.blue(chosen)
-            )
-        }
-        val listener = object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                updateColor()
-            }
-            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
-        }
-        redSeek.setOnSeekBarChangeListener(listener)
-        greenSeek.setOnSeekBarChangeListener(listener)
-        blueSeek.setOnSeekBarChangeListener(listener)
-        AlertDialog.Builder(this)
-            .setTitle("Pilih warna background")
-            .setView(panel)
-            .setNegativeButton("Batal", null)
-            .setPositiveButton("Gunakan warna") { _, _ ->
-                val hex = String.format(
-                    java.util.Locale.US, "#%02X%02X%02X",
-                    Color.red(chosen), Color.green(chosen), Color.blue(chosen)
-                )
-                applyPromptBackgroundColor(hex, true)
-            }
-            .show()
-    }
-
-    private fun promptTemplateFullName(shortName: String): String = when (shortName) {
-        "Logo" -> "Logo intro / reveal"
-        "Typography" -> "Kinetic typography"
-        "Loop" -> "Looping background"
-        "Product" -> "Product showcase"
-        "Social" -> "Social media vertical"
-        else -> "Motion graphics modern"
     }
 
     private fun refreshPromptOutput() {
         if (!::promptOutputInput.isInitialized) return
-        val customIdea = if (::promptIdeaInput.isInitialized) {
-            promptIdeaInput.text.toString().trim()
-        } else ""
-        promptOutputInput.setText(buildResponsivePrompt(selectedPromptTemplate, customIdea))
+        promptOutputInput.setText(buildResponsivePrompt(selectedPromptTemplate, ""))
         promptOutputInput.setSelection(0)
     }
 
@@ -2088,7 +1838,7 @@ p{
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("DanzKu Motion Studio Prompt", content))
-        toast("Prompt lengkap berhasil disalin")
+        toast("Prompt AI berhasil disalin")
     }
 
     private fun buildExportPage(): ScrollView {
@@ -2334,8 +2084,8 @@ p{
         statusCard.addView(space(7))
         statusCard.addView(renderLogScroll, LinearLayout.LayoutParams(-1, dp(142)))
 
-        content.addView(statusCard)
-        content.addView(space(12))
+        // Status & Debug Log moved exclusively to full-screen Render Overlay
+        content.addView(space(14))
         return page.first
     }
 
@@ -2418,7 +2168,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.10.4")
+        infoRow(app, "Versi", "0.10.7")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2492,14 +2242,7 @@ p{
             "${selectedResolution}  ·  ${size.first}×${size.second} px  ·  $ratioText"
     }
 
-    private fun updatePromptProjectSummary() {
-        if (!::promptProjectSummary.isInitialized) return
-        val size = try { resolveSize() } catch (_: Throwable) { 0 to 0 }
-        val ratioText = if (selectedResolution == "Custom") "Custom" else selectedRatio
-        val speed = try { getPlaybackSpeed() } catch (_: Throwable) { projectSettings.playbackSpeed }
-        promptProjectSummary.text =
-            "AKTIF  ·  ${selectedResolution}  ·  ${size.first}×${size.second}  ·  $ratioText  ·  ${getDurationSeconds()}s  ·  ${speed}×  ·  $selectedBackgroundMode"
-    }
+
 
     private fun pageScroll(): Pair<ScrollView, LinearLayout> {
         val content = LinearLayout(this).apply {
@@ -2745,7 +2488,6 @@ p{
             }
         }
         if (key == "prompt") {
-            syncPromptControlsFromProjectSettings()
             refreshPromptOutput()
         }
     }
@@ -2812,7 +2554,7 @@ p{
         }
     }
 
-    private fun openDraft(draft: org.json.JSONObject) {
+    private fun openDraft(draft: org.json.JSONObject, targetTab: String = "editor") {
         currentDraftId = draft.optString("id", "draft_" + System.currentTimeMillis())
         currentProjectName = draft.optString("name", "Proyek Motion")
         if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
@@ -2843,7 +2585,7 @@ p{
             .putString("active_draft_id", currentDraftId)
             .putString("active_project_name", currentProjectName)
             .apply()
-        navigateTo("editor")
+        navigateTo(targetTab)
     }
 
     private fun deleteDraft(draftId: String) {
@@ -3570,7 +3312,7 @@ p{
         })
     }
 
-    private fun applyPreset(name: String) {
+    private fun applyPreset(name: String, showToast: Boolean = true) {
         val preset = when (name) {
             "Fast" -> Triple("720p", 30, 8)
             "Quality" -> Triple("4K", 30, 35)
@@ -3604,7 +3346,7 @@ p{
         updatePreviewViewport()
         saveProjectSettings()
         refreshPresetSelection()
-        toast(name + " preset diterapkan")
+        if (showToast) toast(name + " preset diterapkan")
     }
 
     private fun speedChoiceFor(value: Double): String {
@@ -3675,7 +3417,6 @@ p{
             applyProjectSettingsToPreview(previewPosition / 1000.0)
         }
         updateEditorCanvasSummary()
-        updatePromptProjectSummary()
     }
 
     private fun syncSharedProjectControls() {
@@ -3685,17 +3426,11 @@ p{
             val seconds = projectSettings.durationSeconds
             if (::durationSeek.isInitialized) durationSeek.progress = seconds - 1
             if (::durationValueLabel.isInitialized) durationValueLabel.text = "$seconds detik"
-            if (::promptDurationSeek.isInitialized) promptDurationSeek.progress = seconds - 1
-            if (::promptDurationLabel.isInitialized) promptDurationLabel.text = "$seconds detik"
 
             if (groupButtons.containsKey("resolution")) setChoice("resolution", selectedResolution)
-            if (groupButtons.containsKey("promptResolution")) setChoice("promptResolution", selectedResolution)
             if (groupButtons.containsKey("ratio")) setChoice("ratio", selectedRatio)
-            if (groupButtons.containsKey("promptRatio")) setChoice("promptRatio", selectedRatio)
             if (groupButtons.containsKey("backgroundMode")) setChoice("backgroundMode", selectedBackgroundMode)
-            if (groupButtons.containsKey("promptBackgroundMode")) setChoice("promptBackgroundMode", selectedBackgroundMode)
             if (groupButtons.containsKey("videoSpeed")) setChoice("videoSpeed", selectedVideoSpeed)
-            if (groupButtons.containsKey("promptSpeed")) setChoice("promptSpeed", selectedVideoSpeed)
 
             if (::speedInput.isInitialized && !speedInput.hasFocus() &&
                 speedInput.text.toString() != projectSettings.playbackSpeed.toString()
@@ -3708,23 +3443,11 @@ p{
             }
             if (::bgHsvPicker.isInitialized) bgHsvPicker.setHexColor(selectedBackgroundColor)
             if (ratioCardTiles.isNotEmpty()) refreshRatioCardTiles()
-            if (::promptSpeedInput.isInitialized && !promptSpeedInput.hasFocus() &&
-                promptSpeedInput.text.toString() != projectSettings.playbackSpeed.toString()
-            ) promptSpeedInput.setText(projectSettings.playbackSpeed.toString())
 
             if (::backgroundHexInput.isInitialized && !backgroundHexInput.hasFocus() &&
                 backgroundHexInput.text.toString() != selectedBackgroundColor
             ) backgroundHexInput.setText(selectedBackgroundColor)
-            if (::promptBackgroundHexInput.isInitialized && !promptBackgroundHexInput.hasFocus() &&
-                promptBackgroundHexInput.text.toString() != selectedBackgroundColor
-            ) promptBackgroundHexInput.setText(selectedBackgroundColor)
 
-            if (::promptCustomWidthInput.isInitialized && !promptCustomWidthInput.hasFocus() &&
-                promptCustomWidthInput.text.toString() != projectSettings.customWidth.toString()
-            ) promptCustomWidthInput.setText(projectSettings.customWidth.toString())
-            if (::promptCustomHeightInput.isInitialized && !promptCustomHeightInput.hasFocus() &&
-                promptCustomHeightInput.text.toString() != projectSettings.customHeight.toString()
-            ) promptCustomHeightInput.setText(projectSettings.customHeight.toString())
             if (::customWidth.isInitialized && !customWidth.hasFocus() &&
                 customWidth.text.toString() != projectSettings.customWidth.toString()
             ) customWidth.setText(projectSettings.customWidth.toString())
@@ -3738,34 +3461,10 @@ p{
             if (::ratioDenominator.isInitialized && !ratioDenominator.hasFocus() &&
                 ratioDenominator.text.toString() != projectSettings.customRatioDenominator.toString()
             ) ratioDenominator.setText(projectSettings.customRatioDenominator.toString())
-            if (::promptRatioNumeratorInput.isInitialized && !promptRatioNumeratorInput.hasFocus() &&
-                promptRatioNumeratorInput.text.toString() != projectSettings.customRatioNumerator.toString()
-            ) promptRatioNumeratorInput.setText(projectSettings.customRatioNumerator.toString())
-            if (::promptRatioDenominatorInput.isInitialized && !promptRatioDenominatorInput.hasFocus() &&
-                promptRatioDenominatorInput.text.toString() != projectSettings.customRatioDenominator.toString()
-            ) promptRatioDenominatorInput.setText(projectSettings.customRatioDenominator.toString())
 
             updateBackgroundControls()
-            if (::promptBackgroundHexInput.isInitialized) {
-                val backgroundEnabled = selectedBackgroundMode != "Original"
-                promptBackgroundHexInput.isEnabled = backgroundEnabled
-                promptBackgroundHexInput.alpha = if (backgroundEnabled) 1f else 0.55f
-            }
             if (::backgroundColorPreview.isInitialized) {
                 backgroundColorPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 10)
-            }
-            if (::promptBackgroundPreview.isInitialized) {
-                promptBackgroundPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 11)
-            }
-            if (::promptCustomSpeedRow.isInitialized) {
-                promptCustomSpeedRow.visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
-            }
-            if (::promptCustomSizeRow.isInitialized) {
-                promptCustomSizeRow.visibility = if (selectedResolution == "Custom") View.VISIBLE else View.GONE
-            }
-            if (::promptCustomRatioRow.isInitialized) {
-                promptCustomRatioRow.visibility =
-                    if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
             }
         } finally {
             syncingProjectControls = false
@@ -3873,8 +3572,6 @@ p{
             if (::ratioDenominator.isInitialized) ratioDenominator.setText(imported.customRatioDenominator.toString())
             if (::durationSeek.isInitialized) durationSeek.progress = imported.durationSeconds - 1
             if (::durationValueLabel.isInitialized) durationValueLabel.text = imported.durationSeconds.toString() + " detik"
-            if (::promptDurationSeek.isInitialized) promptDurationSeek.progress = imported.durationSeconds - 1
-            if (::promptDurationLabel.isInitialized) promptDurationLabel.text = imported.durationSeconds.toString() + " detik"
             if (::speedInput.isInitialized) speedInput.setText(imported.playbackSpeed.toString())
             if (::backgroundHexInput.isInitialized) backgroundHexInput.setText(imported.backgroundColor)
             if (::backgroundColorPreview.isInitialized) {
@@ -4392,120 +4089,35 @@ p{
     }
 
     private fun buildResponsivePrompt(templateName: String, customIdea: String = ""): String {
-        saveProjectSettings()
-        val settings = projectSettings
-        val projectJson = settings.toJson().toString()
-        val selectedDuration = settings.durationSeconds
-        val selectedBackground = settings.backgroundMode + " · " + settings.backgroundColor
-        val selectedPlaybackSpeed = settings.playbackSpeed.toString() + "×"
-        val selectedTarget = try {
-            val size = resolveSize()
-            size.first.toString() + "×" + size.second + " px"
-        } catch (_: Throwable) {
-            selectedResolution
-        }
-        val selectedFrameRate = if (selectedFps == "Custom") fpsInput.text.toString() + " FPS" else selectedFps + " FPS"
-        val brief = when (templateName) {
-            "Logo intro / reveal" ->
-                "Create a premium logo reveal: a clean entrance, a memorable central reveal, subtle secondary motion, and a polished end hold. Keep the logo mark and any essential text inside a generous safe area."
-            "Kinetic typography" ->
-                "Create a kinetic typography animation with a clear reading hierarchy, expressive but controlled text motion, excellent contrast, and a deliberate final composition. Text must reflow and resize without clipping on portrait, square, and landscape canvases."
-            "Looping background" ->
-                "Create a seamless looping abstract motion background with layered depth, restrained gradients, soft lighting, and smooth cyclical movement. The first and last frame must match so the animation can loop cleanly."
-            "Product showcase" ->
-                "Create a premium product showcase with a clear hero object, a balanced composition, smooth camera-like transitions, elegant labels, and enough breathing room for the product to remain visible at every aspect ratio."
-            "Social media vertical" ->
-                "Create a vertical-first social motion design with a strong opening hook, central subject, readable short headline, and a clean end card. Keep important content inside platform-safe margins, but automatically rearrange for landscape and square output."
-            else ->
-                "Create a polished modern motion-graphics scene with layered shapes, smooth transitions, depth, clear visual hierarchy, refined timing, and a strong opening and closing composition."
-        }
-
-        val creativeDirection = """
-- Visual style: $promptVisualStyle
-- Mood and art direction: $promptMood
-- Main movement language: $promptMotion
-- Camera movement: $promptCamera
-- Lighting: $promptLighting
-- Typography treatment: $promptTypography
-""".trimIndent()
-
         return """
-You are a senior motion designer and responsive HTML animation engineer.
+You are a senior motion graphics designer and responsive HTML5 Canvas/SVG animation engineer for **DanzKu Motion Studio**.
 
-TASK
-$brief
+=== PHASE 1: INTERACTIVE INTAKE FORM (DO THIS FIRST!) ===
+When the user pastes this prompt without complete project details, DO NOT generate HTML code yet.
+Instead, reply with a clean, friendly numbered form in the user's language (Indonesian if they speak Indonesian) asking them to fill in:
+1. **Topik / Konsep & Teks:** Apa tema animasi atau objek utamanya? (Sebutkan judul/subjudul jika ada teks, atau ketik "tanpa teks" untuk animasi visual murni)
+2. **Gaya Visual & Warna:** Pilih gaya (3D, 2.5D Isometrik, Flat 2D modern, atau Kinetic Typography) serta mode latar (`Original`, `Solid` + kode warna HEX, atau `Green Screen`)
+3. **Resolusi & Aspect Ratio:** Misalnya `1080p` atau `4K`, dan rasio `16:9` (horizontal), `9:16` (vertical), `1:1` (persegi), atau `4:5`
+4. **Durasi & Tempo:** Berapa detik durasi video (mis. `8 detik`, `12 detik`, `15 detik`) dan kecepatan (`1×`)?
 
-CREATIVE DIRECTION — FOLLOW THE SELECTED CONTROLS
-$creativeDirection
+Wait for the user's answers before generating the HTML. (If the user already provided all 4 details in their message, skip asking and proceed directly to Phase 2.)
 
-USER'S ADDITIONAL IDEA
-${if (customIdea.isBlank()) "No additional custom idea supplied." else customIdea}
+=== PHASE 2: HTML DELIVERABLE RULES (AFTER USER ANSWERS) ===
+Return ONE complete, self-contained HTML document with inline CSS and JavaScript (no external CDNs, no remote fonts/images, no markdown explanations unless asked).
 
-CURRENT PROJECT SETTINGS — MATCH THESE EXACTLY
-- Resolution: $selectedTarget
-- Aspect ratio: ${settings.aspectRatio}
-- Duration: $selectedDuration seconds
-- Playback speed: $selectedPlaybackSpeed
-- Background mode: $selectedBackground
-- Export frame rate: $selectedFrameRate
-- Keep every value editable through the DanzKu Motion Project metadata below. The current values are defaults, not hardcoded constraints.
-
-DANZKU PROJECT FORMAT — REQUIRED
-Embed this exact project metadata structure in the HTML head. Preserve the schema name and version. The app reads it when importing HTML and restores the Editor controls.
-
-<script type="application/json" id="danzku-project-settings">
-$projectJson
-</script>
-
-The page must expose a single main scene container with id="danzku-stage". Use CSS variable `--danzku-project-background` for its background. The app may override the selected project background through this variable. Keep the body and stage transparent when Background mode is Original. For Solid or Green Screen mode, use the variable and do not hardcode another opaque root background over it.
-
-DELIVERABLE
-Return one complete, self-contained HTML document with inline CSS and JavaScript. Do not return explanations, markdown fences, external build steps, multiple files, or a separate JSON file.
-
-PROJECT EDITABILITY RULES — MUST FOLLOW
-1. Add a single root scene element with id="danzku-stage".
-2. Store the project metadata exactly in a script element with id="danzku-project-settings" and type="application/json". The JSON must use schema "danzku-motion-project" and version 1.
-3. Use `var(--danzku-project-background)` as the editable background value. Do not hardcode a competing opaque background on body or the scene root.
-4. When background mode is Green Screen, make the stage background a perfectly flat, solid color with no gradient, texture, shadows, or animated background; scene objects and typography remain layered above it.
-5. Make the scene duration compatible with the supplied $selectedDuration seconds and playback speed $selectedPlaybackSpeed. The Editor may later change these values without requiring the artwork layout to be rebuilt.
-6. Preserve the metadata when editing or returning the HTML. Do not rename the script id or schema.
-7. On startup, read window.__DANZKU_PROJECT_SETTINGS__, window.__DANZKU_PROJECT_DURATION__, and window.__DANZKU_PROJECT_PLAYBACK_SPEED__. Listen for the danzku:project-settings event and update the composition when the Editor sends new settings.
-8. Use window.__DANZKU_PROJECT_DURATION__ and CSS variable --danzku-project-duration for time-aware scene behavior. Use window.__DANZKU_PROJECT_PLAYBACK_SPEED__ only as project metadata; renderAt(timeSeconds) must remain a pure absolute-time function.
-
-RESPONSIVE CANVAS RULES — MUST FOLLOW
-1. The animation stage must always fill the browser viewport: html, body and the root stage use width:100%; height:100%; margin:0; overflow:hidden. Do not hardcode a 1920×1080 page size or assume the viewport is 16:9.
-2. Use a fluid composition. Prefer %, vw, vh, vmin, container query units, min(), max(), and clamp() for layout and typography. Use fixed px only for tiny details such as a 1px border or hairline.
-3. Keep the main subject, logo, and text within a safe area of at least 5% on every edge. Never let important content touch or cross the frame boundary.
-4. Use aspect-aware layout rules. Add appropriate media queries for portrait, square, landscape, and very wide viewports. Recompose or reposition elements when the aspect ratio changes; do not merely stretch the landscape layout into portrait.
-5. Text must remain readable and never overflow. Use clamp() for font sizes, sensible max-width, balanced line-height, and deliberate wrapping. Avoid long unbroken words.
-6. For SVG, define a viewBox and use preserveAspectRatio="xMidYMid meet" unless a full-bleed background intentionally needs another mode. Never distort logos or circular objects.
-7. For Canvas, use a ResizeObserver and resize the backing buffer from the canvas CSS dimensions multiplied by a capped devicePixelRatio. Recalculate drawing coordinates whenever the viewport changes.
-8. Avoid raster assets with a fixed low resolution. Prefer SVG and CSS shapes for scalable design. Do not use remote images, remote fonts, CDNs, or network-dependent libraries. Keep the file self-contained.
-9. Use one coordinate system for the complete scene and ensure the scene still composes correctly when width/height or aspect ratio changes.
-
-DETERMINISTIC ANIMATION RULES FOR VIDEO RENDERING
-1. Expose a synchronous window.renderAt(timeSeconds) function that updates the entire scene from an absolute time value; it must not depend on elapsed wall-clock time.
-2. Listen for the custom event "danzku:frame". Read event.detail.time as seconds and call renderAt(event.detail.time) immediately, without waiting for a timer.
-3. Also read window.__DANZKU_RENDER_TIME__ on startup so the scene can be rendered at a specific timestamp.
-4. Do not rely on setInterval, random timing, network responses, asynchronous image/font loading, or wall-clock time to decide animation state. If randomness is needed, use a fixed seed.
-5. requestAnimationFrame may be used for normal browser preview only; renderAt(timeSeconds) must synchronously reproduce the exact same visual frame whenever the same time is supplied.
-6. Make every important animated element derive its position, opacity, rotation, or scale from the supplied absolute time. Do not make the output depend on how quickly the phone captures frames.
-
-IMPORTANT REMINDERS — AVOID COMMON FAILURES
-- Keep all 3D/2D objects proportional, refined, and balanced; never use oversized, distorted, or colliding/overlapping shapes.
-- Do not let requestAnimationFrame conflict with the app's preview ticker; window.renderAt(timeSeconds) and the "danzku:frame" event must drive every visual change deterministically.
-- Ensure every <script> and <style> tag is properly closed and free of syntax/runtime errors so window.renderAt(timeSeconds) always executes cleanly.
-
-QUALITY RULES
-- Use responsive spacing and a clear hierarchy.
-- Maintain strong contrast and avoid tiny text.
-- Avoid visual clutter, accidental cropping, and elements that disappear at narrow ratios.
-- Use smooth, intentional transitions and consistent easing.
-- Ensure the first frame is visually intentional, not blank.
-- Ensure the final frame has a clean hold or loop point.
-- Keep the code concise, readable, and robust in Android WebView.
-
-Before returning the HTML, mentally validate the scene at both 16:9 landscape and 9:16 portrait, then at square 1:1. The result must adapt without clipping, stretching, or awkward empty gaps.
+1. **DanzKu Project Metadata (REQUIRED in `<head>`):**
+   Embed `<script type="application/json" id="danzku-project-settings">` matching the user's chosen resolution, aspectRatio, durationSeconds, backgroundMode, backgroundColor, and playbackSpeed with `"schema":"danzku-motion-project","version":1`.
+2. **Editable Stage & Background:**
+   - Root container must have `id="danzku-stage"` using `background: var(--danzku-project-background);` and `html, body { width:100%; height:100%; margin:0; overflow:hidden; }`.
+   - Keep `body` and stage transparent when `backgroundMode` is `Original`.
+   - When `backgroundMode` is `Green Screen`, render a perfectly flat solid chroma background with NO radial glow, shadows, or gradients.
+3. **Deterministic Frame Rendering (60 FPS Export Ready):**
+   - Expose synchronous `window.renderAt(timeSeconds)` that renders the exact visual state for that absolute timestamp (no `setInterval`, no random unseeded jitter, no wall-clock drift).
+   - Listen for `danzku:frame` (`event.detail.time`) and `danzku:project-settings` (`event.detail`).
+   - Also read `window.__DANZKU_RENDER_TIME__` on startup, and only run a `requestAnimationFrame` preview loop when `typeof window.__DANZKU_PREVIEW_PLAYING__ === "undefined"` and `!window.__DANZKU_EXPORT_CAPTURE__`.
+4. **Responsive & Proportional Craft:**
+   - Use `ResizeObserver` for Canvas (capping `devicePixelRatio` cleanly) and adapt layout cleanly across `16:9`, `9:16`, and `1:1` without clipping or stretching.
+   - Keep all 2D/2.5D/3D objects proportional, well-spaced, with smooth easing, a strong opening frame, and a clean end hold.
 """.trimIndent()
     }
 
@@ -4603,7 +4215,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.4 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.7 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4622,7 +4234,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.10.4 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.10.7 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."

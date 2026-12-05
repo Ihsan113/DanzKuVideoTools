@@ -5,6 +5,20 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 ## UI/UX redesign
 The interface follows a green-teal dark design system (CapCut/InShot-style flow): splash, Home, Editor with grouped Canvas / Background / Time cards, Export, a full-screen render progress overlay with a result state, and Projects. Only the presentation layer changed; the render pipeline and project logic are untouched. See `UI_UX_ROADMAP.md` for scope, rules and the on-device test checklist.
 
+## Version 0.10.7 (versionCode 26) — Home Draft Pickers, Sheet Presets & Unique Project Names
+- **Home Editor & Export Draft Pickers:** Tapping `Editor` or `Ekspor` on Home opens a Bottom Sheet listing saved Drafts (or guides to New Project if none exist).
+- **Presets Moved to New Project Sheet:** Removed `Preset cepat` from Home and placed `Fast · 720p`, `Balanced · 1080p`, and `Quality · 4K` inside `showNewProjectSheet()`.
+- **Import Flow & Unique Names:** Tapping `Impor` on Home asks for a unique project name first (`isProjectNameTaken` blocks duplicates with inline warning + toast).
+
+## Version 0.10.6 (versionCode 25) — Simplified Prompt AI Page
+- **Minimalist Prompt AI Page:** Removed all redundant video configuration controls from the Prompt screen, leaving a clean 1-tap `Salin Prompt AI` flow.
+- **Interactive AI Intake Prompt:** The copied master prompt instructs the AI to ask the user a short structured form (topic/text, style/background, resolution/ratio, duration/speed) before generating DanzKu-compatible HTML.
+
+## Version 0.10.5 (versionCode 24) — Undo/Redo, Live Preview & Clean Export
+- **Commit-on-Checkmark (`✓`) & Undo/Redo (`↶` / `↷`):** Editor sheets preview live via `applyProjectSettingsToPreview()` without reloading the WebView (no frame jump), commit to Undo history on `✓`, or revert automatically on dismiss.
+- **Green Screen Fix:** Selecting `Green Screen` always sets `#00FF00` and hides the Solid HSV picker, while switching back to `Solid` restores `lastSolidColor`.
+- **Clean Export Page:** Removed `statusCard` from `buildExportPage()`; render progress & logs live exclusively in the full-screen Render Overlay.
+
 ## Version 0.10.4 (versionCode 23) — Pro Editor Polish & Refined Palette
 - **Refined Charcoal-Slate & Soft Blue Palette:** Replaced harsh neon contrast with calm pro-editor dark surfaces (`#0B0D12` / `#14171F`) and restrained Pro Blue (`#3B82F6`).
 - **CapCut Editor Upgrades:** Icon Play/Pause (`ic_play` / `ic_pause`), `TimelineFilmstripView` scrubber, `speedSeek` slider (`0.25×–4.00×`), `HsvColorPickerView` 2D SV + Hue rainbow picker, and proportional visual frame shapes for every aspect ratio.
