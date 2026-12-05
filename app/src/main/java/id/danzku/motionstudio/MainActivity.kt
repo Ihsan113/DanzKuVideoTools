@@ -187,22 +187,22 @@ class MainActivity : Activity() {
 
     private val prefs by lazy { getSharedPreferences("motion-studio", MODE_PRIVATE) }
     // Design tokens (DanzKu green-teal dark theme)
-    private val background = Color.rgb(10, 18, 16)
-    private val cardColor = Color.rgb(17, 28, 24)
-    private val fieldColor = Color.rgb(13, 23, 20)
-    private val surfaceHigh = Color.rgb(24, 39, 33)
-    private val strokeColor = Color.rgb(31, 51, 43)
-    private val accent = Color.rgb(31, 209, 161)
-    private val accentEnd = Color.rgb(22, 184, 176)
-    private val accentOn = Color.rgb(3, 28, 21)
-    private val accentDim = Color.rgb(18, 61, 49)
-    private val accentLine = Color.argb(90, 31, 209, 161)
-    private val warn = Color.rgb(255, 205, 112)
-    private val danger = Color.rgb(255, 132, 153)
-    private val dangerDim = Color.rgb(60, 29, 42)
-    private val textPrimary = Color.rgb(234, 246, 241)
-    private val textSecondary = Color.rgb(140, 167, 156)
-    private val selectedFill = Color.rgb(18, 61, 49)
+    private val background = Color.rgb(5, 8, 17)
+    private val cardColor = Color.rgb(14, 21, 37)
+    private val fieldColor = Color.rgb(9, 14, 26)
+    private val surfaceHigh = Color.rgb(22, 33, 56)
+    private val strokeColor = Color.rgb(34, 50, 82)
+    private val accent = Color.rgb(10, 132, 255)
+    private val accentEnd = Color.rgb(56, 189, 248)
+    private val accentOn = Color.rgb(255, 255, 255)
+    private val accentDim = Color.rgb(15, 42, 79)
+    private val accentLine = Color.argb(110, 10, 132, 255)
+    private val warn = Color.rgb(255, 214, 10)
+    private val danger = Color.rgb(255, 69, 58)
+    private val dangerDim = Color.rgb(61, 20, 28)
+    private val textPrimary = Color.rgb(248, 250, 252)
+    private val textSecondary = Color.rgb(148, 163, 184)
+    private val selectedFill = Color.rgb(15, 42, 79)
 
     private val sampleHtml = """<!doctype html>
 <html lang="en">
@@ -337,7 +337,8 @@ p{
         }
 
         val topBar = horizontal().apply {
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+            setBackgroundColor(fieldColor)
             gravity = Gravity.CENTER_VERTICAL
         }
         val logoTile = FrameLayout(this).apply { background = primaryFill(11) }
@@ -355,7 +356,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.10.1", 10, textSecondary, true).apply {
+        val version = label("v0.10.2", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -388,8 +389,8 @@ p{
 
         root.addView(View(this).apply { setBackgroundColor(strokeColor) }, LinearLayout.LayoutParams(-1, dp(1)))
         bottomNavigation = horizontal().apply {
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            setBackgroundColor(cardColor)
+            setPadding(dp(10), dp(7), dp(10), dp(8))
+            setBackgroundColor(fieldColor)
             gravity = Gravity.CENTER
             weightSum = 5f
         }
@@ -419,7 +420,7 @@ p{
         val overlay = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(11, 36, 30), this@MainActivity.background)
+                intArrayOf(Color.rgb(11, 28, 66), this@MainActivity.background)
             )
             isClickable = true
             isFocusable = true
@@ -566,7 +567,7 @@ p{
         val overlay = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(12, 46, 37), this@MainActivity.background)
+                intArrayOf(Color.rgb(12, 34, 78), this@MainActivity.background)
             )
             isClickable = true
             isFocusable = true
@@ -618,95 +619,102 @@ p{
         val page = pageScroll()
         val content = page.second
 
+        // CapCut-style Prominent Blue "+ Proyek Baru" Hero Banner
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(15, 84, 66), Color.rgb(12, 46, 38), Color.rgb(11, 28, 24))
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), accentLine)
-            }
-        }
-        val heroTop = horizontal()
-        val heroCopy = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        heroCopy.addView(label("HTML TO VIDEO STUDIO", 10, accent, true))
-        heroCopy.addView(space(8))
-        heroCopy.addView(label("Buat motion.\nJadikan video.", 25, textPrimary, true))
-        heroCopy.addView(space(7))
-        heroCopy.addView(label("Edit HTML, lihat preview, lalu render langsung di HP.", 12, textSecondary, false))
-        heroTop.addView(heroCopy)
-        val heroLogo = FrameLayout(this).apply {
-            background = bordered(Color.argb(60, 31, 209, 161), 18, accentLine)
-        }
-        heroLogo.addView(
-            iconView(R.drawable.ic_clapperboard, 34, accent),
-            FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
-        )
-        heroTop.addView(heroLogo, LinearLayout.LayoutParams(dp(64), dp(64)))
-        hero.addView(heroTop)
-        hero.addView(space(16))
-        val createButton = button("Buat proyek baru", true).apply {
-            textSize = 14f
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(22), dp(20), dp(20))
+            background = ripple(
+                GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.rgb(10, 132, 255), Color.rgb(22, 92, 224), Color.rgb(13, 45, 118))
+                ).apply {
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), Color.argb(120, 125, 211, 252))
+                },
+                24
+            )
+            isClickable = true
+            isFocusable = true
             setOnClickListener { navigateTo("editor") }
         }
-        hero.addView(createButton, LinearLayout.LayoutParams(-1, dp(48)))
+        val plusBadge = FrameLayout(this).apply {
+            background = bordered(Color.argb(56, 255, 255, 255), 24, Color.argb(110, 255, 255, 255))
+        }
+        plusBadge.addView(
+            iconView(R.drawable.ic_play, 24, accentOn),
+            FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+        )
+        hero.addView(plusBadge, LinearLayout.LayoutParams(dp(50), dp(50)))
+        hero.addView(space(12))
+        hero.addView(label("Proyek baru", 22, accentOn, true).apply { gravity = Gravity.CENTER })
+        hero.addView(space(4))
+        hero.addView(label("Ketuk untuk masuk ke studio editor HTML & render 60 FPS", 11, Color.argb(220, 240, 249, 255), false).apply {
+            gravity = Gravity.CENTER
+        })
         content.addView(hero)
-        content.addView(space(20))
+        content.addView(space(16))
 
-        content.addView(sectionTitle("Mulai cepat", "PILIH WORKFLOW"))
-        content.addView(space(10))
-        val quickGrid = horizontal()
-        quickGrid.addView(actionTile(R.drawable.ic_sparkles, "Prompt AI", "Tulis & salin prompt") {
-            navigateTo("prompt")
-        }, LinearLayout.LayoutParams(0, dp(108), 1f))
-        quickGrid.addView(spaceWidth(10))
-        quickGrid.addView(actionTile(R.drawable.ic_code, "Editor HTML", "Preview langsung") {
-            navigateTo("editor")
-        }, LinearLayout.LayoutParams(0, dp(108), 1f))
-        content.addView(quickGrid)
-        content.addView(space(10))
-        val quickGrid2 = horizontal()
-        quickGrid2.addView(actionTile(R.drawable.ic_upload, "Impor HTML", "Buka file .html") {
+        // CapCut-style 4-Column Quick Tool Bar
+        val toolStrip = horizontal().apply {
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            background = bordered(cardColor, 20, strokeColor)
+            weightSum = 4f
+        }
+        fun addQuickTool(iconRes: Int, title: String, action: () -> Unit) {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                background = ripple(rounded(Color.TRANSPARENT, 14), 14)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { action() }
+            }
+            item.addView(iconBox(iconRes, 42, 20))
+            item.addView(space(7))
+            item.addView(label(title, 11, textPrimary, true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+            })
+            toolStrip.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        addQuickTool(R.drawable.ic_sparkles, "Prompt") { navigateTo("prompt") }
+        addQuickTool(R.drawable.ic_code, "Editor") { navigateTo("editor") }
+        addQuickTool(R.drawable.ic_upload, "Impor") {
             navigateTo("editor")
             importHtml()
-        }, LinearLayout.LayoutParams(0, dp(108), 1f))
-        quickGrid2.addView(spaceWidth(10))
-        quickGrid2.addView(actionTile(R.drawable.ic_clapperboard, "Render lokal", "Atur kualitas video") {
-            navigateTo("export")
-        }, LinearLayout.LayoutParams(0, dp(108), 1f))
-        content.addView(quickGrid2)
+        }
+        addQuickTool(R.drawable.ic_clapperboard, "Ekspor") { navigateTo("export") }
+        content.addView(toolStrip)
         content.addView(space(10))
-        content.addView(wideTile(R.drawable.ic_sliders, "Pengaturan", "Codec & render") {
-            navigateTo("settings")
-        }, LinearLayout.LayoutParams(-1, dp(64)))
-        content.addView(space(22))
 
-        content.addView(sectionTitle("Preset render", "SATU SENTUH"))
+        content.addView(wideTile(R.drawable.ic_sliders, "Pengaturan Studio", "Codec, hardware EGL & info engine") {
+            navigateTo("settings")
+        }, LinearLayout.LayoutParams(-1, dp(60)))
+        content.addView(space(18))
+
+        content.addView(sectionTitle("Preset cepat", "SATU KETUKAN"))
         content.addView(space(10))
         val presets = horizontal()
-        presets.addView(homePreset("Fast", "720p · 30 FPS", "8 Mbps", accent) {
+        presets.addView(homePreset("Fast", "720p · 30 FPS", "8 Mbps", accentEnd) {
             applyPreset("Fast")
             navigateTo("export")
-        }, LinearLayout.LayoutParams(0, dp(100), 1f))
+        }, LinearLayout.LayoutParams(0, dp(96), 1f))
         presets.addView(spaceWidth(9))
         presets.addView(homePreset("Balanced", "1080p · 30 FPS", "12 Mbps", textPrimary) {
             applyPreset("Balanced")
             navigateTo("export")
-        }, LinearLayout.LayoutParams(0, dp(100), 1f))
+        }, LinearLayout.LayoutParams(0, dp(96), 1f))
         presets.addView(spaceWidth(9))
         presets.addView(homePreset("Quality", "4K · 30 FPS", "35 Mbps", warn) {
             applyPreset("Quality")
             navigateTo("export")
-        }, LinearLayout.LayoutParams(0, dp(100), 1f))
+        }, LinearLayout.LayoutParams(0, dp(96), 1f))
         content.addView(presets)
-        content.addView(space(22))
+        content.addView(space(20))
 
-        content.addView(sectionTitleAction("Terakhir dirender", "Lihat semua  ›") {
+        content.addView(sectionTitleAction("Proyek terbaru", "Lihat semua  ›") {
             navigateTo("projects")
         })
         content.addView(space(10))
@@ -719,25 +727,19 @@ p{
     private fun buildEditorPage(): ScrollView {
         val page = pageScroll()
         val content = page.second
+        // CapCut-style Compact Studio Top Bar
         val editorHeader = horizontal()
-        val editorHeaderCopy = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        editorHeaderCopy.addView(label("Editor", 21, textPrimary, true))
-        editorHeaderCopy.addView(space(4))
-        editorHeaderCopy.addView(label("Susun animasi HTML, cek hasilnya, lalu ekspor.", 11, textSecondary, false))
-        editorHeader.addView(editorHeaderCopy)
-        val exportShortcut = button("Ekspor", true).apply {
+        editorHeader.addView(label("Studio Editor", 19, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val exportShortcut = button("Ekspor  ↑", true).apply {
             textSize = 12f
             minWidth = 0
-            setPadding(dp(20), 0, dp(20), 0)
+            setPadding(dp(18), 0, dp(18), 0)
             contentDescription = "Buka pengaturan ekspor"
             setOnClickListener { navigateTo("export") }
         }
-        editorHeader.addView(exportShortcut, LinearLayout.LayoutParams(-2, dp(40)))
+        editorHeader.addView(exportShortcut, LinearLayout.LayoutParams(-2, dp(38)))
         content.addView(editorHeader)
-        content.addView(space(14))
+        content.addView(space(10))
 
         val previewCard = card()
         val previewHeader = horizontal()
@@ -764,7 +766,7 @@ p{
         previewCard.addView(space(10))
 
         preview = WebView(this).apply {
-            setBackgroundColor(Color.rgb(10, 27, 24))
+            setBackgroundColor(Color.rgb(6, 10, 20))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
@@ -788,16 +790,16 @@ p{
             webViewClient = WebViewClient()
         }
         previewStage = FrameLayout(this).apply {
-            background = rounded(Color.rgb(7, 23, 20), 17)
+            background = rounded(Color.rgb(4, 7, 15), 18)
             clipToOutline = true
             foreground = GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
                 cornerRadius = dp(17).toFloat()
-                setStroke(dp(1), Color.rgb(45, 78, 69))
+                setStroke(dp(1), Color.rgb(34, 54, 92))
             }
         }
         previewViewport = FrameLayout(this).apply {
-            background = rounded(Color.rgb(10, 27, 24), 10)
+            background = rounded(Color.rgb(6, 10, 20), 12)
             clipToOutline = true
         }
         previewViewport.addView(preview, FrameLayout.LayoutParams(-1, -1))
@@ -807,7 +809,7 @@ p{
         )
         val hudReticle = object : View(this) {
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(120, 31, 209, 161)
+                color = Color.argb(135, 10, 132, 255)
                 strokeWidth = dp(1).toFloat()
                 style = android.graphics.Paint.Style.STROKE
             }
@@ -829,7 +831,7 @@ p{
             }
         }
         previewStage.addView(hudReticle, FrameLayout.LayoutParams(-1, -1))
-        previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(262)))
+        previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(292)))
         editorCanvasSummary = label("", 10, accent, true).apply {
             typeface = Typeface.MONOSPACE
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -900,7 +902,53 @@ p{
         content.addView(previewCard)
         content.addView(space(11))
 
+        // CapCut-style Docked Inspector Tabs (Kanvas · Latar · Waktu · Kode)
+        val inspectorTabsRow = horizontal().apply {
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = bordered(fieldColor, 18, strokeColor)
+            weightSum = 4f
+        }
+        val inspectorTabButtons = mutableMapOf<String, Button>()
+        val inspectorCards = mutableMapOf<String, LinearLayout>()
+        var activeInspectorTab = "canvas"
+        fun selectInspectorTab(tabKey: String) {
+            activeInspectorTab = tabKey
+            inspectorCards.forEach { (k, cardView) ->
+                cardView.visibility = if (k == tabKey) View.VISIBLE else View.GONE
+            }
+            inspectorTabButtons.forEach { (k, btn) ->
+                val active = k == tabKey
+                btn.setTextColor(if (active) accentOn else textSecondary)
+                btn.background = ripple(
+                    if (active) primaryFill(14) else rounded(Color.TRANSPARENT, 14),
+                    14
+                )
+            }
+        }
+        listOf(
+            "canvas" to "Kanvas",
+            "bg" to "Latar",
+            "time" to "Waktu",
+            "code" to "Kode"
+        ).forEach { (tabKey, tabLabel) ->
+            val btn = Button(this).apply {
+                text = tabLabel
+                textSize = 11.5f
+                isAllCaps = false
+                setTypeface(typeface, Typeface.BOLD)
+                minWidth = 0
+                minimumHeight = dp(36)
+                stateListAnimator = null
+                setOnClickListener { selectInspectorTab(tabKey) }
+            }
+            inspectorTabButtons[tabKey] = btn
+            inspectorTabsRow.addView(btn, LinearLayout.LayoutParams(0, dp(36), 1f))
+        }
+        content.addView(inspectorTabsRow)
+        content.addView(space(10))
+
         var projectCard = card()
+        inspectorCards["canvas"] = projectCard
         projectCard.addView(cardHeader(R.drawable.ic_sliders, "Kanvas", "UKURAN & RASIO"))
         projectCard.addView(space(12))
 
@@ -961,8 +1009,8 @@ p{
         ratioDenominator.addTextChangedListener(ratioProjectWatcher)
 
         content.addView(projectCard)
-        content.addView(space(11))
         projectCard = card()
+        inspectorCards["bg"] = projectCard
         projectCard.addView(cardHeader(R.drawable.ic_sparkles, "Background", "LATAR KANVAS"))
         projectCard.addView(space(12))
         projectCard.addView(label("Mode latar", 11, textSecondary, true))
@@ -1022,7 +1070,7 @@ p{
                 background = GradientDrawable().apply {
                     setColor(parseProjectColor(hex))
                     cornerRadius = dp(9).toFloat()
-                    setStroke(dp(1), Color.rgb(76, 107, 100))
+                    setStroke(dp(1), Color.rgb(71, 95, 140))
                 }
                 isClickable = true
                 setOnClickListener {
@@ -1053,8 +1101,8 @@ p{
         })
 
         content.addView(projectCard)
-        content.addView(space(11))
         projectCard = card()
+        inspectorCards["time"] = projectCard
         projectCard.addView(cardHeader(R.drawable.ic_gauge, "Waktu", "DURASI & KECEPATAN"))
         projectCard.addView(space(12))
         val durationHeader = horizontal()
@@ -1108,6 +1156,7 @@ p{
         content.addView(space(11))
 
         val sourceCard = card()
+        inspectorCards["code"] = sourceCard
         sourceCard.addView(cardHeader(R.drawable.ic_code, "Source HTML", "FILE & KODE"))
         sourceCard.addView(space(8))
         sourceCard.addView(label("Kelola file dan edit struktur, style, serta script animasi.", 10, textSecondary, false))
@@ -1164,6 +1213,7 @@ p{
             editorToggle.text = if (opening) "Tutup kode" else "Edit kode"
         }
         content.addView(sourceCard)
+        selectInspectorTab(activeInspectorTab)
         content.addView(space(10))
         val editorBannerPair = createValidationBanner()
         editorValidationBanner = editorBannerPair.first
@@ -1184,10 +1234,10 @@ p{
         val intro = card()
         intro.background = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.rgb(17, 69, 52), Color.rgb(17, 45, 40))
+            intArrayOf(Color.rgb(14, 41, 88), Color.rgb(11, 24, 52))
         ).apply {
             cornerRadius = dp(20).toFloat()
-            setStroke(dp(1), Color.rgb(46, 108, 82))
+            setStroke(dp(1), Color.rgb(36, 78, 145))
         }
         intro.addView(label("PROMPT STUDIO · VISUAL CONTROLS", 10, accent, true))
         intro.addView(space(7))
@@ -1200,7 +1250,7 @@ p{
         promptProjectSummary = label("", 10, accent, true).apply {
             typeface = Typeface.MONOSPACE
             setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = rounded(Color.rgb(13, 45, 33), 10)
+            background = rounded(Color.rgb(10, 24, 50), 12)
         }
         intro.addView(space(10))
         intro.addView(promptProjectSummary)
@@ -1446,7 +1496,7 @@ p{
                 background = GradientDrawable().apply {
                     setColor(parseProjectColor(hex))
                     cornerRadius = dp(8).toFloat()
-                    setStroke(dp(1), Color.rgb(76, 107, 100))
+                    setStroke(dp(1), Color.rgb(71, 95, 140))
                 }
                 isClickable = true
                 contentDescription = "Pilih warna $hex"
@@ -1761,10 +1811,10 @@ p{
         val summaryCard = card().apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(17, 49, 39), Color.rgb(13, 35, 30))
+                intArrayOf(Color.rgb(14, 38, 80), Color.rgb(10, 22, 46))
             ).apply {
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.rgb(44, 116, 85))
+                setStroke(dp(1), Color.rgb(38, 84, 152))
             }
         }
         summaryCard.addView(cardHeader(R.drawable.ic_film, "Kanvas aktif", "HUD MONITOR"))
@@ -1926,7 +1976,7 @@ p{
             max = 100
             progress = 0
             progressTintList = ColorStateList.valueOf(accent)
-            progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(40, 71, 63))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(24, 38, 66))
         }
         statusCard.addView(space(9))
         statusCard.addView(progress, LinearLayout.LayoutParams(-1, dp(7)))
@@ -1936,7 +1986,7 @@ p{
         logHeader.addView(label("TERSIMPAN DI SESI INI", 9, textSecondary, true))
         statusCard.addView(logHeader)
         renderLogView = TextView(this).apply {
-            setTextColor(Color.rgb(188, 220, 211))
+            setTextColor(Color.rgb(191, 219, 254))
             textSize = 10f
             typeface = Typeface.MONOSPACE
             setPadding(dp(10), dp(9), dp(10), dp(9))
@@ -1944,7 +1994,7 @@ p{
         }
         renderLogScroll = ScrollView(this).apply {
             isFillViewport = true
-            background = rounded(Color.rgb(7, 23, 20), 12)
+            background = rounded(Color.rgb(6, 10, 20), 14)
             addView(renderLogView, FrameLayout.LayoutParams(-1, -2))
         }
         statusCard.addView(space(7))
@@ -2008,7 +2058,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.10.1")
+        infoRow(app, "Versi", "0.10.2")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2220,7 +2270,7 @@ p{
             isFocusable = true
             setOnClickListener { action() }
         }
-        val iconTint = if (name == "Quality") Color.rgb(255, 205, 112) else accent
+        val iconTint = if (name == "Quality") warn else accent
         tile.addView(iconView(iconRes, 21, iconTint))
         tile.addView(space(5))
         tile.addView(label(name, 12, textPrimary, true))
@@ -2236,7 +2286,7 @@ p{
         row.addView(label(key, 11, textSecondary, false), LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(label(value, 11, textPrimary, true))
         parent.addView(row)
-        val divider = View(this).apply { setBackgroundColor(Color.rgb(35, 61, 56)) }
+        val divider = View(this).apply { setBackgroundColor(strokeColor) }
         parent.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
     }
 
@@ -2284,9 +2334,9 @@ p{
         navItems.forEach { (name, view) ->
             val active = name == key
             view.background = if (active) {
-                ripple(bordered(accentDim, 14, accentLine), 14)
+                ripple(bordered(accentDim, 18, accentLine), 18)
             } else {
-                ripple(rounded(Color.TRANSPARENT, 14), 14)
+                ripple(rounded(Color.TRANSPARENT, 18), 18)
             }
             val column = view as LinearLayout
             (column.getChildAt(0) as ImageView).imageTintList =
@@ -2378,7 +2428,7 @@ p{
         val thumb = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(20, 78, 62), Color.rgb(11, 34, 29))
+                intArrayOf(Color.rgb(15, 45, 95), Color.rgb(10, 20, 42))
             ).apply {
                 cornerRadius = dp(12).toFloat()
                 setStroke(dp(1), accentLine)
@@ -2545,7 +2595,7 @@ p{
         val originalIndex = originalParent.indexOfChild(preview)
         val originalLayoutParams = preview.layoutParams
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(5, 15, 14)) }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(3, 5, 11)) }
 
         // Dedicated safe area for the canvas. The WebView is placed inside an
         // aspect-locked frame instead of stretching to the whole phone display.
@@ -2561,13 +2611,13 @@ p{
         })
 
         val canvasFrame = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(10, 27, 24))
+            setBackgroundColor(Color.rgb(6, 10, 20))
             clipToOutline = true
-            background = rounded(Color.rgb(10, 27, 24), 12)
+            background = rounded(Color.rgb(6, 10, 20), 14)
             foreground = GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.rgb(46, 90, 74))
+                setStroke(dp(1), Color.rgb(34, 54, 92))
             }
         }
         originalParent.removeView(preview)
@@ -2611,7 +2661,7 @@ p{
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(13), dp(7), dp(7), dp(7))
-            background = bordered(Color.argb(232, 11, 28, 25), 15, strokeColor)
+            background = bordered(Color.argb(235, 10, 16, 30), 18, strokeColor)
         }
         val fullTitle = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2643,7 +2693,7 @@ p{
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(13), dp(7), dp(13), dp(9))
-            background = bordered(Color.argb(238, 11, 28, 25), 17, strokeColor)
+            background = bordered(Color.argb(240, 10, 16, 30), 20, strokeColor)
         }
         val timeRow = horizontal()
         timeRow.addView(label("TIMELINE PREVIEW", 9, textSecondary, true),
@@ -2733,7 +2783,7 @@ p{
         previewFullscreenDialog = dialog
         dialog.show()
         dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.rgb(5, 15, 14)))
+            setBackgroundDrawable(ColorDrawable(Color.rgb(3, 5, 11)))
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             decorView.systemUiVisibility =
@@ -2793,7 +2843,7 @@ p{
             }
             .create()
         confirm.setOnShowListener {
-            confirm.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.rgb(255, 132, 153))
+            confirm.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(danger)
         }
         confirm.show()
     }
@@ -2979,14 +3029,14 @@ p{
                     val title = container.getChildAt(0) as TextView
                     title.setTextColor(
                         if (active) accent
-                        else if (name == "Quality") Color.rgb(255, 205, 112)
+                        else if (name == "Quality") warn
                         else textPrimary
                     )
                 } else {
                     val icon = container.getChildAt(0) as? ImageView
                     icon?.imageTintList = ColorStateList.valueOf(
                         if (active) accent
-                        else if (name == "Quality") Color.rgb(255, 205, 112)
+                        else if (name == "Quality") warn
                         else textSecondary
                     )
                     val title = container.getChildAt(2) as? TextView
@@ -3066,7 +3116,7 @@ p{
 
     private fun parseProjectColor(value: String): Int =
         try { Color.parseColor(normalizeHexColor(value) ?: "#071321") }
-        catch (_: Throwable) { Color.rgb(10, 30, 26) }
+        catch (_: Throwable) { Color.rgb(6, 12, 24) }
 
     private fun saveProjectSettings() {
         if (!::customWidth.isInitialized || !::customHeight.isInitialized ||
@@ -4030,7 +4080,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.1 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.2 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4049,7 +4099,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.10.1 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.10.2 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
@@ -4114,8 +4164,8 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), dp(14), dp(14), dp(14))
-        background = bordered(cardColor, 18, strokeColor)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        background = bordered(cardColor, 20, strokeColor)
     }
 
     private fun bordered(fill: Int, radius: Int, stroke: Int, strokeDp: Int = 1) = GradientDrawable().apply {
@@ -4142,7 +4192,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
     }
 
     private fun chipBackground(active: Boolean) = ripple(
-        if (active) primaryFill(12) else bordered(surfaceHigh, 12, strokeColor), 12
+        if (active) primaryFill(14) else bordered(surfaceHigh, 14, strokeColor), 14
     )
 
     private fun sectionHead(left: String, right: String): View {
@@ -4165,9 +4215,10 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         setTypeface(typeface, Typeface.BOLD)
         setTextColor(if (primary) accentOn else textPrimary)
         background = ripple(
-            if (primary) primaryFill(14) else bordered(surfaceHigh, 14, strokeColor), 14
+            if (primary) primaryFill(22) else bordered(surfaceHigh, 16, strokeColor),
+            if (primary) 22 else 16
         )
-        minimumHeight = dp(44)
+        minimumHeight = dp(46)
         stateListAnimator = null
     }
 
@@ -4176,10 +4227,10 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         textSize = 11f
         isAllCaps = false
         setTypeface(typeface, Typeface.BOLD)
-        setTextColor(accent)
-        background = ripple(bordered(accentDim, 12, accentLine), 12)
+        setTextColor(accentEnd)
+        background = ripple(bordered(accentDim, 18, accentLine), 18)
         minWidth = 0
-        setPadding(dp(12), 0, dp(12), 0)
+        setPadding(dp(14), 0, dp(14), 0)
         minimumHeight = dp(36)
         stateListAnimator = null
     }

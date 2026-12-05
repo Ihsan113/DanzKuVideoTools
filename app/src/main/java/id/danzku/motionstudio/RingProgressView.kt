@@ -34,14 +34,15 @@ class RingProgressView(context: Context) : View(context) {
             }
         }
 
-    private val accent = Color.rgb(31, 209, 161)
-    private val danger = Color.rgb(255, 132, 153)
-    private val textColor = Color.rgb(234, 246, 241)
+    private val accent = Color.rgb(10, 132, 255)
+    private val success = Color.rgb(48, 209, 88)
+    private val danger = Color.rgb(255, 69, 58)
+    private val textColor = Color.rgb(248, 250, 252)
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        color = Color.rgb(27, 49, 42)
+        color = Color.rgb(22, 33, 56)
     }
     private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -89,28 +90,28 @@ class RingProgressView(context: Context) : View(context) {
                 canvas.drawText("$percent%", cx, textY, textPaint)
             }
             Mode.SUCCESS -> {
-                arcPaint.color = accent
+                arcPaint.color = success
                 canvas.drawArc(oval, 0f, 360f, false, arcPaint)
-                fillPaint.color = Color.argb(46, 31, 209, 161)
+                fillPaint.color = Color.argb(46, 48, 209, 88)
                 canvas.drawCircle(cx, cy, radius - stroke * 0.9f, fillPaint)
-                markPaint.color = accent
+                markPaint.color = success
                 markPaint.strokeWidth = size * 0.065f
                 path.reset()
                 path.moveTo(cx - size * 0.20f, cy + size * 0.01f)
                 path.lineTo(cx - size * 0.06f, cy + size * 0.15f)
-                path.lineTo(cx + size * 0.22f, cy - size * 0.14f)
+                path.lineTo(cx + size * 0.22f, cy - size * 0.13f)
                 canvas.drawPath(path, markPaint)
             }
             Mode.ERROR -> {
                 arcPaint.color = danger
                 canvas.drawArc(oval, 0f, 360f, false, arcPaint)
-                fillPaint.color = Color.argb(40, 255, 132, 153)
+                fillPaint.color = Color.argb(46, 255, 69, 58)
                 canvas.drawCircle(cx, cy, radius - stroke * 0.9f, fillPaint)
                 markPaint.color = danger
                 markPaint.strokeWidth = size * 0.065f
-                canvas.drawLine(cx, cy - size * 0.20f, cx, cy + size * 0.03f, markPaint)
-                fillPaint.color = danger
-                canvas.drawCircle(cx, cy + size * 0.15f, size * 0.04f, fillPaint)
+                val d = size * 0.15f
+                canvas.drawLine(cx - d, cy - d, cx + d, cy + d, markPaint)
+                canvas.drawLine(cx + d, cy - d, cx - d, cy + d, markPaint)
             }
         }
     }
