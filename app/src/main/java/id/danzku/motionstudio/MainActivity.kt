@@ -2274,8 +2274,7 @@ p{
         val copyShaBtn = smallTextButton("Salin Device ID & SHA-1")
         copyShaBtn.setOnClickListener {
             val clip = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            clip.setPrimaryClip(ClipData.newPlainText("DanzKu Device Info", "Device ID: $devId
-SHA-1: $sha1"))
+            clip.setPrimaryClip(ClipData.newPlainText("DanzKu Device Info", "Device ID: $devId\nSHA-1: $sha1"))
             toast("Device ID & SHA-1 disalin")
         }
         licenseCard.addView(space(8))
