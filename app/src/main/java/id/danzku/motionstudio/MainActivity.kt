@@ -1033,7 +1033,7 @@ p{
                     nameWarning.text = "Nama proyek tidak boleh kosong."
                     nameWarning.visibility = View.VISIBLE
                 } else if (isProjectNameTaken(txt)) {
-                    nameWarning.text = "Nama "$txt" sudah dipakai. Gunakan nama lain."
+                    nameWarning.text = "Nama '$txt' sudah dipakai. Gunakan nama lain."
                     nameWarning.visibility = View.VISIBLE
                 } else {
                     nameWarning.visibility = View.GONE
@@ -1130,7 +1130,7 @@ p{
                 return
             }
             if (isProjectNameTaken(entered)) {
-                nameWarning.text = "Nama "$entered" sudah dipakai. Gunakan nama lain."
+                nameWarning.text = "Nama '$entered' sudah dipakai. Gunakan nama lain."
                 nameWarning.visibility = View.VISIBLE
                 toast("Nama proyek sudah ada, gunakan nama berbeda")
                 return
