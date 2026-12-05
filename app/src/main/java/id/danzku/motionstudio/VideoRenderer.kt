@@ -89,7 +89,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 html, width, height, seconds, fps, codec, bitrate, outputFormat,
                 playbackSpeed, encodePreset, cpuThreads,
                 if (transparent) "Background transparan (Alpha)" else "Software dipilih manual",
-                transparent, onLog, onProgress
+                onLog, onProgress, transparent = transparent
             )
         }
 

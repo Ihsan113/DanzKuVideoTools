@@ -38,9 +38,9 @@ class SoftwareFallbackRenderer(
         encodePreset: String,
         cpuThreads: Int,
         fallbackReason: String?,
-        transparent: Boolean = false,
         onLog: (String) -> Unit = {},
-        onProgress: (Int, String) -> Unit
+        onProgress: (Int, String) -> Unit,
+        transparent: Boolean = false
     ): RenderResult {
         require(seconds in 1..30) { "Durasi harus 1–30 detik" }
         val selectedCodec = if (outputFormat == "WebM") "VP9" else codec
