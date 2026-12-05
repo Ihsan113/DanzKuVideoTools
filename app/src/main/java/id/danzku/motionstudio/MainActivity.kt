@@ -3079,7 +3079,6 @@ p{
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewIsPlaying = true
         updatePlayPauseIcons(true)
-        fullscreenPlayPauseButton?.text = "Pause"
         updateTimelinePosition(previewStartPositionMs)
         previewHandler.removeCallbacks(previewTicker)
         if (!previewPageReady) return
@@ -3100,7 +3099,6 @@ p{
         previewStartPositionMs = safePosition
         updateTimelinePosition(safePosition)
         updatePlayPauseIcons(false)
-        fullscreenPlayPauseButton?.text = "Play"
     }
 
     private fun stopPreview() {
