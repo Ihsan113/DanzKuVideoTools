@@ -73,3 +73,4 @@ Base: `DanzKuVideoTools-main` v0.10.1 (versionCode 20) → Target: **v0.10.2 (ve
 - **Auto-Save Draft:** Perubahan kode HTML, rasio, latar, durasi, kecepatan, dan saat keluar Editor otomatis tersimpan ke draft aktif.
 - **Halaman Proyek (`Semua` | `Draft` | `Video`):** Filter ala referensi #7 agar pengguna bisa melanjutkan edit draft kapan saja atau memutar hasil video ekspor.
 | 2026-12-05 | v0.10.3 selesai: Sistem Draft per-proyek (`readDrafts`, `saveCurrentDraft`, `openDraft`, `deleteDraft`), auto-save saat ubah pengaturan/keluar Editor, filter `Semua | Draft | Video` di Proyek, dan kartu Draft/Video terbaru di Home. |
+| 2026-12-05 | v0.10.4 selesai: Palet Charcoal-Slate & Pro Blue yang kalem, tombol ikon Play/Pause + `TimelineFilmstripView`, slider kecepatan `0.25×–4.00×`, `HsvColorPickerView` modern, ikon bentuk visual tiap Aspect Ratio, Fullscreen Preview minimalis, serta pemindahan `Salin log` & `Simpan log .txt` ke Render Overlay. |

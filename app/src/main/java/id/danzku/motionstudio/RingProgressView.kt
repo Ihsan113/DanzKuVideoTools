@@ -34,15 +34,15 @@ class RingProgressView(context: Context) : View(context) {
             }
         }
 
-    private val accent = Color.rgb(10, 132, 255)
-    private val success = Color.rgb(48, 209, 88)
-    private val danger = Color.rgb(255, 69, 58)
-    private val textColor = Color.rgb(248, 250, 252)
+    private val accent = Color.rgb(59, 130, 246)
+    private val success = Color.rgb(34, 197, 94)
+    private val danger = Color.rgb(239, 68, 68)
+    private val textColor = Color.rgb(241, 245, 249)
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        color = Color.rgb(22, 33, 56)
+        color = Color.rgb(29, 34, 46)
     }
     private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -92,7 +92,7 @@ class RingProgressView(context: Context) : View(context) {
             Mode.SUCCESS -> {
                 arcPaint.color = success
                 canvas.drawArc(oval, 0f, 360f, false, arcPaint)
-                fillPaint.color = Color.argb(46, 48, 209, 88)
+                fillPaint.color = Color.argb(40, 34, 197, 94)
                 canvas.drawCircle(cx, cy, radius - stroke * 0.9f, fillPaint)
                 markPaint.color = success
                 markPaint.strokeWidth = size * 0.065f
@@ -105,7 +105,7 @@ class RingProgressView(context: Context) : View(context) {
             Mode.ERROR -> {
                 arcPaint.color = danger
                 canvas.drawArc(oval, 0f, 360f, false, arcPaint)
-                fillPaint.color = Color.argb(46, 255, 69, 58)
+                fillPaint.color = Color.argb(40, 239, 68, 68)
                 canvas.drawCircle(cx, cy, radius - stroke * 0.9f, fillPaint)
                 markPaint.color = danger
                 markPaint.strokeWidth = size * 0.065f

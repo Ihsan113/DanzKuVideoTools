@@ -11,8 +11,8 @@ android {
         applicationId = "id.danzku.motionstudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.10.3"
+        versionCode = 23
+        versionName = "0.10.4"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

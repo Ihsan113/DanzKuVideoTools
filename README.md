@@ -5,6 +5,11 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 ## UI/UX redesign
 The interface follows a green-teal dark design system (CapCut/InShot-style flow): splash, Home, Editor with grouped Canvas / Background / Time cards, Export, a full-screen render progress overlay with a result state, and Projects. Only the presentation layer changed; the render pipeline and project logic are untouched. See `UI_UX_ROADMAP.md` for scope, rules and the on-device test checklist.
 
+## Version 0.10.4 (versionCode 23) — Pro Editor Polish & Refined Palette
+- **Refined Charcoal-Slate & Soft Blue Palette:** Replaced harsh neon contrast with calm pro-editor dark surfaces (`#0B0D12` / `#14171F`) and restrained Pro Blue (`#3B82F6`).
+- **CapCut Editor Upgrades:** Icon Play/Pause (`ic_play` / `ic_pause`), `TimelineFilmstripView` scrubber, `speedSeek` slider (`0.25×–4.00×`), `HsvColorPickerView` 2D SV + Hue rainbow picker, and proportional visual frame shapes for every aspect ratio.
+- **Minimal Fullscreen Preview & Clean Export:** Ultra-clean Fullscreen Preview bar and moved `Salin log` / `Simpan log .txt` into the full-screen Render Overlay.
+
 ## Version 0.10.3 (versionCode 22) — Per-Project Drafts & CapCut Fullscreen Flow
 - **Per-Project Drafts (`Semua | Draft | Video`):** Each new project gets its own isolated Draft (`id`, `name`, `html`, `settings`, `updatedAt`) with auto-save on edit/exit, reopen from Home or Projects, and delete support.
 - **Full-Screen CapCut Editor & Bottom Sheets:** Non-scrolling flex layout with slide-up Bottom Sheets (`Kanvas`, `Latar`, `Waktu`, `Kode`) and Resolution moved cleanly to Export Settings.

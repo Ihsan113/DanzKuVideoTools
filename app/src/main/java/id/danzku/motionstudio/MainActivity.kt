@@ -55,7 +55,7 @@ class MainActivity : Activity() {
     private lateinit var editorCanvasSummary: TextView
     private lateinit var promptProjectSummary: TextView
     private var previewFullscreenDialog: Dialog? = null
-    private var fullscreenPlayPauseButton: Button? = null
+    private var fullscreenPlayPauseButton: android.widget.ImageButton? = null
     private var fullscreenTimeLabel: TextView? = null
     private var fullscreenSeekBar: android.widget.SeekBar? = null
     private lateinit var editor: EditText
@@ -101,7 +101,12 @@ class MainActivity : Activity() {
     private lateinit var projectsContainer: LinearLayout
     private lateinit var timeline: android.widget.SeekBar
     private lateinit var timelineLabel: TextView
-    private lateinit var previewPlayPauseButton: Button
+    private lateinit var previewPlayPauseButton: android.widget.ImageButton
+    private lateinit var timelineFilmstrip: TimelineFilmstripView
+    private lateinit var speedSeek: android.widget.SeekBar
+    private lateinit var speedValueLabel: TextView
+    private lateinit var bgHsvPicker: HsvColorPickerView
+    private val ratioCardTiles = mutableMapOf<String, LinearLayout>()
     private lateinit var promptIdeaInput: EditText
     private lateinit var promptOutputInput: EditText
     private lateinit var promptCustomWidthInput: EditText
@@ -196,22 +201,22 @@ class MainActivity : Activity() {
 
     private val prefs by lazy { getSharedPreferences("motion-studio", MODE_PRIVATE) }
     // Design tokens (DanzKu green-teal dark theme)
-    private val background = Color.rgb(5, 8, 17)
-    private val cardColor = Color.rgb(14, 21, 37)
-    private val fieldColor = Color.rgb(9, 14, 26)
-    private val surfaceHigh = Color.rgb(22, 33, 56)
-    private val strokeColor = Color.rgb(34, 50, 82)
-    private val accent = Color.rgb(10, 132, 255)
-    private val accentEnd = Color.rgb(56, 189, 248)
+    private val background = Color.rgb(11, 13, 18)
+    private val cardColor = Color.rgb(20, 23, 31)
+    private val fieldColor = Color.rgb(16, 19, 26)
+    private val surfaceHigh = Color.rgb(29, 34, 46)
+    private val strokeColor = Color.rgb(38, 43, 56)
+    private val accent = Color.rgb(59, 130, 246)
+    private val accentEnd = Color.rgb(96, 165, 250)
     private val accentOn = Color.rgb(255, 255, 255)
-    private val accentDim = Color.rgb(15, 42, 79)
-    private val accentLine = Color.argb(110, 10, 132, 255)
-    private val warn = Color.rgb(255, 214, 10)
-    private val danger = Color.rgb(255, 69, 58)
-    private val dangerDim = Color.rgb(61, 20, 28)
-    private val textPrimary = Color.rgb(248, 250, 252)
+    private val accentDim = Color.rgb(25, 41, 70)
+    private val accentLine = Color.argb(72, 59, 130, 246)
+    private val warn = Color.rgb(245, 158, 11)
+    private val danger = Color.rgb(239, 68, 68)
+    private val dangerDim = Color.rgb(58, 24, 28)
+    private val textPrimary = Color.rgb(241, 245, 249)
     private val textSecondary = Color.rgb(148, 163, 184)
-    private val selectedFill = Color.rgb(15, 42, 79)
+    private val selectedFill = Color.rgb(25, 41, 70)
 
     private val sampleHtml = """<!doctype html>
 <html lang="en">
@@ -366,7 +371,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.10.3", 10, textSecondary, true).apply {
+        val version = label("v0.10.4", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -435,7 +440,7 @@ p{
         val overlay = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(11, 28, 66), this@MainActivity.background)
+                intArrayOf(Color.rgb(18, 26, 44), this@MainActivity.background)
             )
             isClickable = true
             isFocusable = true
@@ -491,12 +496,22 @@ p{
                 navigateTo("projects")
             }
         }
+        val overlayLogActions = horizontal()
+        overlayLogActions.addView(button("Salin log", false).apply {
+            setOnClickListener { copyRenderLog() }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        overlayLogActions.addView(spaceWidth(8))
+        overlayLogActions.addView(button("Simpan log .txt", false).apply {
+            setOnClickListener { saveRenderLog() }
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
         val closeButton = button("Tutup", false).apply {
             setOnClickListener { hideRenderOverlay() }
         }
         overlayActions.addView(overlayPlayButton, LinearLayout.LayoutParams(-1, dp(50)))
         overlayActions.addView(space(10))
         overlayActions.addView(overlayProjectsButton, LinearLayout.LayoutParams(-1, dp(46)))
+        overlayActions.addView(space(10))
+        overlayActions.addView(overlayLogActions, LinearLayout.LayoutParams(-1, -2))
         overlayActions.addView(space(10))
         overlayActions.addView(closeButton, LinearLayout.LayoutParams(-1, dp(46)))
         column.addView(space(10))
@@ -590,7 +605,7 @@ p{
         val overlay = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(12, 34, 78), this@MainActivity.background)
+                intArrayOf(Color.rgb(19, 28, 48), this@MainActivity.background)
             )
             isClickable = true
             isFocusable = true
@@ -650,7 +665,7 @@ p{
             background = ripple(
                 GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.rgb(10, 132, 255), Color.rgb(22, 92, 224), Color.rgb(13, 45, 118))
+                    intArrayOf(Color.rgb(37, 99, 235), Color.rgb(29, 78, 216), Color.rgb(23, 37, 84))
                 ).apply {
                     cornerRadius = dp(24).toFloat()
                     setStroke(dp(1), Color.argb(120, 125, 211, 252))
@@ -950,16 +965,43 @@ p{
         dialog.show()
     }
 
+    private fun updatePlayPauseIcons(playing: Boolean) {
+        val iconRes = if (playing) R.drawable.ic_pause else R.drawable.ic_play
+        if (::previewPlayPauseButton.isInitialized) {
+            previewPlayPauseButton.setImageResource(iconRes)
+        }
+        fullscreenPlayPauseButton?.setImageResource(iconRes)
+    }
+
+    private fun refreshRatioCardTiles() {
+        ratioCardTiles.forEach { (r, tile) ->
+            val active = r == selectedRatio
+            tile.background = ripple(
+                bordered(if (active) accentDim else surfaceHigh, 14, if (active) accent else strokeColor),
+                14
+            )
+            val framePreview = tile.getChildAt(0) as? FrameLayout
+            val shapeView = framePreview?.getChildAt(0)
+            shapeView?.background = bordered(
+                if (active) Color.argb(65, 59, 130, 246) else Color.argb(30, 255, 255, 255),
+                3,
+                if (active) accentEnd else textSecondary
+            )
+            val lbl = tile.getChildAt(2) as? TextView
+            lbl?.setTextColor(if (active) accentEnd else textPrimary)
+        }
+    }
+
     private fun buildEditorPage(): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(3, 5, 11))
+            setBackgroundColor(Color.rgb(6, 8, 12))
         }
 
-        // 1. Minimalist CapCut Top Bar (52dp)
+        // 1. Minimalist Top Bar
         val editorHeader = horizontal().apply {
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            setBackgroundColor(Color.rgb(7, 11, 20))
+            setBackgroundColor(Color.rgb(14, 17, 24))
         }
         val backHomeBtn = smallTextButton("←")
         backHomeBtn.contentDescription = "Kembali ke Beranda"
@@ -1003,11 +1045,11 @@ p{
         }
         editorHeader.addView(exportShortcut, LinearLayout.LayoutParams(-2, dp(34)))
         root.addView(editorHeader)
-        root.addView(View(this).apply { setBackgroundColor(Color.rgb(18, 28, 48)) }, LinearLayout.LayoutParams(-1, dp(1)))
+        root.addView(View(this).apply { setBackgroundColor(strokeColor) }, LinearLayout.LayoutParams(-1, dp(1)))
 
-        // 2. Full-Height Cinema Preview Stage (fills all middle space like CapCut/InShot)
+        // 2. Cinema Preview Stage
         preview = WebView(this).apply {
-            setBackgroundColor(Color.rgb(6, 10, 20))
+            setBackgroundColor(Color.rgb(10, 12, 18))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = true
@@ -1031,12 +1073,12 @@ p{
             webViewClient = WebViewClient()
         }
         previewStage = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(2, 4, 10))
+            setBackgroundColor(Color.rgb(6, 8, 12))
             setPadding(dp(10), dp(10), dp(10), dp(10))
             clipToOutline = true
         }
         previewViewport = FrameLayout(this).apply {
-            background = rounded(Color.rgb(6, 10, 20), 6)
+            background = rounded(Color.rgb(10, 12, 18), 6)
             clipToOutline = true
         }
         previewViewport.addView(preview, FrameLayout.LayoutParams(-1, -1))
@@ -1044,30 +1086,6 @@ p{
             previewViewport,
             FrameLayout.LayoutParams(dp(320), dp(180), Gravity.CENTER)
         )
-        val hudReticle = object : View(this) {
-            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(95, 10, 132, 255)
-                strokeWidth = dp(1).toFloat()
-                style = android.graphics.Paint.Style.STROKE
-            }
-            override fun onDraw(canvas: android.graphics.Canvas) {
-                super.onDraw(canvas)
-                val pad = dp(12).toFloat()
-                val len = dp(12).toFloat()
-                val w = width.toFloat()
-                val h = height.toFloat()
-                if (w <= pad * 2 || h <= pad * 2) return
-                canvas.drawLine(pad, pad, pad + len, pad, paint)
-                canvas.drawLine(pad, pad, pad, pad + len, paint)
-                canvas.drawLine(w - pad - len, pad, w - pad, pad, paint)
-                canvas.drawLine(w - pad, pad, w - pad, pad + len, paint)
-                canvas.drawLine(pad, h - pad, pad + len, h - pad, paint)
-                canvas.drawLine(pad, h - pad - len, pad, h - pad, paint)
-                canvas.drawLine(w - pad - len, h - pad, w - pad, h - pad, paint)
-                canvas.drawLine(w - pad, h - pad - len, w - pad, h - pad, paint)
-            }
-        }
-        previewStage.addView(hudReticle, FrameLayout.LayoutParams(-1, -1))
         previewStage.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 updatePreviewViewport()
@@ -1076,107 +1094,149 @@ p{
         previewStage.post { updatePreviewViewport() }
         root.addView(previewStage, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Validation Banner (only visible when HTML has errors)
+        // Validation Banner
         val editorBannerPair = createValidationBanner()
         editorValidationBanner = editorBannerPair.first
         editorValidationText = editorBannerPair.second
         root.addView(editorValidationBanner)
 
-        // 3. Sleek Transport & Timeline Scrubber Deck (like 1001058821.jpg)
+        // 3. Transport Row (Icon Play/Pause) + CapCut Video Frame Filmstrip Timeline
         val transportDeck = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(8, 13, 24))
+            setBackgroundColor(Color.rgb(15, 18, 26))
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
         val transportRow = horizontal()
         val resetBtn = smallTextButton("↺")
         resetBtn.contentDescription = "Reset preview"
         resetBtn.setOnClickListener { stopPreview() }
-        transportRow.addView(resetBtn, LinearLayout.LayoutParams(dp(38), dp(34)))
+        transportRow.addView(resetBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
         transportRow.addView(spaceWidth(6))
         val refreshBtn = smallTextButton("⟳")
         refreshBtn.contentDescription = "Muat ulang preview HTML"
         refreshBtn.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
-        transportRow.addView(refreshBtn, LinearLayout.LayoutParams(dp(38), dp(34)))
+        transportRow.addView(refreshBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
 
         transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        previewPlayPauseButton = button("Play", true).apply {
-            textSize = 12f
-            minWidth = 0
-            minimumHeight = dp(36)
-            setPadding(dp(24), 0, dp(24), 0)
+        previewPlayPauseButton = android.widget.ImageButton(this).apply {
+            setImageResource(R.drawable.ic_play)
+            imageTintList = ColorStateList.valueOf(accentOn)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = ripple(primaryFill(20), 20)
+            contentDescription = "Play atau Pause preview"
             setOnClickListener {
                 if (previewIsPlaying) pausePreview() else playPreview()
             }
         }
-        transportRow.addView(previewPlayPauseButton, LinearLayout.LayoutParams(-2, dp(36)))
+        transportRow.addView(previewPlayPauseButton, LinearLayout.LayoutParams(dp(44), dp(40)))
         transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
 
-        val fullscreen = smallTextButton("⛶")
-        fullscreen.textSize = 14f
-        fullscreen.contentDescription = "Tampilkan preview layar penuh"
-        fullscreen.setOnClickListener { openFullscreenPreview() }
-        transportRow.addView(fullscreen, LinearLayout.LayoutParams(dp(40), dp(34)))
+        val fullscreen = android.widget.ImageButton(this).apply {
+            setImageResource(R.drawable.ic_maximize)
+            imageTintList = ColorStateList.valueOf(textPrimary)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = ripple(bordered(surfaceHigh, 12, strokeColor), 12)
+            contentDescription = "Tampilkan preview layar penuh"
+            setOnClickListener { openFullscreenPreview() }
+        }
+        transportRow.addView(fullscreen, LinearLayout.LayoutParams(dp(38), dp(34)))
         transportDeck.addView(transportRow)
-        transportDeck.addView(space(6))
+        transportDeck.addView(space(8))
 
-        val scrubRow = horizontal()
         timeline = android.widget.SeekBar(this).apply {
             max = 10_000
             progress = 0
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(textPrimary)
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        val durationMs = getDurationSeconds() * 1000
-                        val positionMs = durationMs * value / 10_000
-                        timelineLabel.text = formatTime(positionMs) + " / " + formatTime(durationMs)
-                        seekPreviewAnimation(positionMs / 1000.0, resume = false)
-                    }
-                }
-                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {
-                    previewWasPlayingBeforeScrub = previewIsPlaying
-                    if (previewIsPlaying) pausePreview()
-                }
-                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
-                    val durationMs = getDurationSeconds() * 1000
-                    val positionMs = durationMs * timeline.progress / 10_000
-                    seekPreviewAnimation(positionMs / 1000.0, resume = previewWasPlayingBeforeScrub)
-                    if (previewWasPlayingBeforeScrub) startPreviewPlayback(positionMs)
-                    previewWasPlayingBeforeScrub = false
-                }
-            })
+            visibility = View.GONE
         }
-        scrubRow.addView(timeline, LinearLayout.LayoutParams(0, -2, 1f))
-        scrubRow.addView(spaceWidth(8))
+        transportDeck.addView(timeline)
+
+        timelineFilmstrip = TimelineFilmstripView(this).apply {
+            max = 10_000
+            progress = 0
+            onScrubStart = {
+                previewWasPlayingBeforeScrub = previewIsPlaying
+                if (previewIsPlaying) pausePreview()
+            }
+            onScrubChange = { value ->
+                timeline.progress = value
+                val durationMs = getDurationSeconds() * 1000
+                val positionMs = durationMs * value / 10_000
+                timelineLabel.text = formatTime(positionMs) + " / " + formatTime(durationMs)
+                seekPreviewAnimation(positionMs / 1000.0, resume = false)
+            }
+            onScrubStop = {
+                val durationMs = getDurationSeconds() * 1000
+                val positionMs = durationMs * timeline.progress / 10_000
+                seekPreviewAnimation(positionMs / 1000.0, resume = previewWasPlayingBeforeScrub)
+                if (previewWasPlayingBeforeScrub) startPreviewPlayback(positionMs)
+                previewWasPlayingBeforeScrub = false
+            }
+        }
+        transportDeck.addView(timelineFilmstrip, LinearLayout.LayoutParams(-1, dp(42)))
+        transportDeck.addView(space(4))
         timelineLabel = label(formatTime(0) + " / " + formatTime(getDurationSeconds() * 1000), 10, textSecondary, true).apply {
             typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
         }
-        scrubRow.addView(timelineLabel)
-        transportDeck.addView(scrubRow)
-        root.addView(View(this).apply { setBackgroundColor(Color.rgb(18, 28, 48)) }, LinearLayout.LayoutParams(-1, dp(1)))
+        transportDeck.addView(timelineLabel, LinearLayout.LayoutParams(-1, -2))
+        root.addView(View(this).apply { setBackgroundColor(strokeColor) }, LinearLayout.LayoutParams(-1, dp(1)))
         root.addView(transportDeck)
 
-        // Build Bottom-Sheet Content Panels (kept alive across sheet open/close)
+        // Sheet 1: Visual Aspect Ratio Selector
         val ratioSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        addChoiceGroup(
-            ratioSheetBody, "ratio",
-            listOf("16:9", "9:16", "1:1", "4:5", "21:9", "Custom"),
-            selectedRatio
-        ) {
-            selectedRatio = it
-            updateCustomRows()
-            updatePreviewViewport()
-            saveProjectSettings()
+        ratioCardTiles.clear()
+        val ratioSpec = listOf(
+            Triple("16:9", 26, 15),
+            Triple("9:16", 14, 25),
+            Triple("1:1", 20, 20),
+            Triple("4:5", 17, 21),
+            Triple("21:9", 28, 12),
+            Triple("Custom", 22, 16)
+        )
+        val ratioRow1 = horizontal()
+        val ratioRow2 = horizontal()
+        ratioSpec.forEachIndexed { idx, (rName, rw, rh) ->
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    selectedRatio = rName
+                    refreshRatioCardTiles()
+                    updateCustomRows()
+                    updatePreviewViewport()
+                    saveProjectSettings()
+                }
+            }
+            val shapeHolder = FrameLayout(this)
+            val shapeBox = View(this)
+            shapeHolder.addView(shapeBox, FrameLayout.LayoutParams(dp(rw), dp(rh), Gravity.CENTER))
+            tile.addView(shapeHolder, LinearLayout.LayoutParams(dp(32), dp(28)))
+            tile.addView(space(6))
+            tile.addView(label(rName, 11, textPrimary, true).apply { gravity = Gravity.CENTER })
+            ratioCardTiles[rName] = tile
+
+            val targetRow = if (idx < 3) ratioRow1 else ratioRow2
+            targetRow.addView(tile, LinearLayout.LayoutParams(0, dp(72), 1f).apply {
+                if (targetRow.childCount > 0) marginStart = dp(8)
+            })
         }
+        refreshRatioCardTiles()
+        ratioSheetBody.addView(ratioRow1)
+        ratioSheetBody.addView(space(8))
+        ratioSheetBody.addView(ratioRow2)
+
         customRatioRow = horizontal().apply { visibility = View.GONE }
         ratioNumerator = numberField("Lebar rasio", projectSettings.customRatioNumerator.toString())
         ratioDenominator = numberField("Tinggi rasio", projectSettings.customRatioDenominator.toString())
         customRatioRow.addView(ratioNumerator, LinearLayout.LayoutParams(0, dp(42), 1f))
         customRatioRow.addView(spaceWidth(8))
         customRatioRow.addView(ratioDenominator, LinearLayout.LayoutParams(0, dp(42), 1f))
-        ratioSheetBody.addView(space(8))
+        ratioSheetBody.addView(space(10))
         ratioSheetBody.addView(customRatioRow)
         val ratioProjectWatcher = projectSettingsWatcher {
             updatePreviewViewport()
@@ -1185,6 +1245,7 @@ p{
         ratioNumerator.addTextChangedListener(ratioProjectWatcher)
         ratioDenominator.addTextChangedListener(ratioProjectWatcher)
 
+        // Sheet 2: Background + Modern HSV Color Picker
         val bgSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         addChoiceGroup(
             bgSheetBody, "backgroundMode",
@@ -1196,17 +1257,37 @@ p{
                 selectedBackgroundColor = "#00FF00"
                 backgroundHexInput.setText(selectedBackgroundColor)
                 backgroundColorPreview.background = rounded(parseProjectColor(selectedBackgroundColor), 10)
+                if (::bgHsvPicker.isInitialized) bgHsvPicker.setHexColor(selectedBackgroundColor)
             }
             updateBackgroundControls()
             saveProjectSettings()
             refreshPreview()
         }
+        bgSheetBody.addView(space(10))
+        bgHsvPicker = HsvColorPickerView(this).apply {
+            setHexColor(selectedBackgroundColor)
+            onColorChanged = { hex ->
+                selectedBackgroundColor = hex
+                if (selectedBackgroundMode == "Original") {
+                    selectedBackgroundMode = "Solid"
+                    setChoice("backgroundMode", "Solid")
+                    updateBackgroundControls()
+                }
+                backgroundHexInput.setText(hex)
+                backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
+                saveProjectSettings()
+                refreshPreview()
+            }
+        }
+        bgSheetBody.addView(bgHsvPicker, LinearLayout.LayoutParams(-1, dp(148)))
+        bgSheetBody.addView(space(10))
+
         val backgroundRow = horizontal()
         backgroundColorPreview = View(this).apply {
             background = rounded(parseProjectColor(selectedBackgroundColor), 10)
         }
-        backgroundRow.addView(backgroundColorPreview, LinearLayout.LayoutParams(dp(42), dp(42)))
-        backgroundRow.addView(spaceWidth(9))
+        backgroundRow.addView(backgroundColorPreview, LinearLayout.LayoutParams(dp(40), dp(40)))
+        backgroundRow.addView(spaceWidth(8))
         backgroundHexInput = EditText(this).apply {
             hint = "#071321"
             setText(selectedBackgroundColor)
@@ -1218,7 +1299,7 @@ p{
             setPadding(dp(12), 0, dp(12), 0)
             background = fieldBg(12)
         }
-        backgroundRow.addView(backgroundHexInput, LinearLayout.LayoutParams(0, dp(42), 1f))
+        backgroundRow.addView(backgroundHexInput, LinearLayout.LayoutParams(0, dp(40), 1f))
         val applyColor = smallTextButton("Terapkan")
         applyColor.setOnClickListener {
             val color = normalizeHexColor(backgroundHexInput.text.toString())
@@ -1228,50 +1309,48 @@ p{
                 selectedBackgroundColor = color
                 backgroundHexInput.setText(color)
                 backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
+                bgHsvPicker.setHexColor(color)
                 saveProjectSettings()
                 refreshPreview()
             }
         }
-        backgroundRow.addView(spaceWidth(7))
+        backgroundRow.addView(spaceWidth(6))
         backgroundRow.addView(applyColor)
-        bgSheetBody.addView(space(8))
         bgSheetBody.addView(backgroundRow)
         val swatches = horizontal()
-        listOf("#071321", "#FFFFFF", "#000000", "#00FF00", "#00AEEF", "#FFB000").forEach { hex ->
+        listOf("#071321", "#FFFFFF", "#000000", "#00FF00", "#3B82F6", "#F59E0B").forEach { hex ->
             val swatch = View(this).apply {
                 background = GradientDrawable().apply {
                     setColor(parseProjectColor(hex))
                     cornerRadius = dp(9).toFloat()
-                    setStroke(dp(1), Color.rgb(71, 95, 140))
+                    setStroke(dp(1), strokeColor)
                 }
                 isClickable = true
                 setOnClickListener {
                     selectedBackgroundColor = hex
                     backgroundHexInput.setText(hex)
                     backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
+                    bgHsvPicker.setHexColor(hex)
                     saveProjectSettings()
                     refreshPreview()
                 }
             }
-            swatches.addView(swatch, LinearLayout.LayoutParams(0, dp(30), 1f).apply {
+            swatches.addView(swatch, LinearLayout.LayoutParams(0, dp(28), 1f).apply {
                 if (swatches.childCount > 0) marginStart = dp(6)
             })
         }
         bgSheetBody.addView(space(8))
         bgSheetBody.addView(swatches)
-        bgSheetBody.addView(space(6))
-        bgSheetBody.addView(label(
-            "Original mengikuti HTML · Solid memakai HEX pilihanmu · Green Screen memasang latar chroma key.",
-            10, textSecondary, false
-        ))
         backgroundHexInput.addTextChangedListener(projectSettingsWatcher {
             normalizeHexColor(backgroundHexInput.text.toString())?.let { color ->
                 selectedBackgroundColor = color
                 backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
+                bgHsvPicker.setHexColor(color)
                 saveProjectSettings()
             }
         })
 
+        // Sheet 3: Duration + Clean Speed Slider
         val timeSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val durationHeader = horizontal()
         durationHeader.addView(label("Durasi proyek", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
@@ -1282,7 +1361,7 @@ p{
             max = 29
             progress = projectSettings.durationSeconds - 1
             progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(textPrimary)
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
@@ -1297,26 +1376,51 @@ p{
             })
         }
         timeSheetBody.addView(durationSeek)
-        timeSheetBody.addView(space(14))
-        timeSheetBody.addView(label("Kecepatan animasi", 11, textSecondary, true))
-        addChoiceGroup(
-            timeSheetBody, "videoSpeed",
-            listOf("0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×", "Custom"),
-            selectedVideoSpeed
-        ) {
-            selectedVideoSpeed = it
-            customSpeedRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
-            if (it != "Custom") speedInput.setText(it.replace("×", ""))
-            saveProjectSettings()
-        }
+        timeSheetBody.addView(space(16))
+
+        val speedHeader = horizontal()
+        speedHeader.addView(label("Kecepatan animasi", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        speedValueLabel = label(
+            String.format(java.util.Locale.US, "%.2f×", projectSettings.playbackSpeed),
+            12, accentEnd, true
+        )
+        speedHeader.addView(speedValueLabel)
+        timeSheetBody.addView(speedHeader)
+
         customSpeedRow = horizontal().apply { visibility = View.GONE }
-        speedInput = decimalField("Custom speed (0.25–4.0)", projectSettings.playbackSpeed.toString())
+        speedInput = decimalField("0.25–4.0", projectSettings.playbackSpeed.toString())
         customSpeedRow.addView(speedInput, LinearLayout.LayoutParams(-1, dp(42)))
-        timeSheetBody.addView(space(8))
         timeSheetBody.addView(customSpeedRow)
-        speedInput.addTextChangedListener(projectSettingsWatcher { saveProjectSettings() })
+
+        speedSeek = android.widget.SeekBar(this).apply {
+            max = 75
+            progress = ((projectSettings.playbackSpeed - 0.25) / 0.05).toInt().coerceIn(0, 75)
+            progressTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(textPrimary)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        val spd = (0.25 + value * 0.05).coerceIn(0.25, 4.0)
+                        val spdStr = String.format(java.util.Locale.US, "%.2f", spd)
+                        speedValueLabel.text = spdStr + "×"
+                        selectedVideoSpeed = "Custom"
+                        speedInput.setText(spdStr)
+                        saveProjectSettings()
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+            })
+        }
+        timeSheetBody.addView(speedSeek)
+        val speedTicks = horizontal()
+        speedTicks.addView(label("0.25×", 10, textSecondary, false), LinearLayout.LayoutParams(0, -2, 1f))
+        speedTicks.addView(label("1.0×", 10, textSecondary, false).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+        speedTicks.addView(label("4.0×", 10, textSecondary, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 1f))
+        timeSheetBody.addView(speedTicks)
         updateTimelineDuration()
 
+        // Sheet 4: Source HTML
         val codeSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val sourceHeaderActions = horizontal()
         val importHeaderButton = smallTextButton("Impor")
@@ -1374,11 +1478,11 @@ p{
             editorToggle.text = if (opening) "Tutup kode" else "Edit kode"
         }
 
-        // 4. Clean CapCut Bottom Tool Bar (fixed at bottom, zero bulky cards)
-        root.addView(View(this).apply { setBackgroundColor(Color.rgb(18, 28, 48)) }, LinearLayout.LayoutParams(-1, dp(1)))
+        // 4. Clean CapCut Bottom Tool Bar
+        root.addView(View(this).apply { setBackgroundColor(strokeColor) }, LinearLayout.LayoutParams(-1, dp(1)))
         val bottomToolBar = horizontal().apply {
             setPadding(dp(6), dp(8), dp(6), dp(10))
-            setBackgroundColor(Color.rgb(9, 15, 29))
+            setBackgroundColor(Color.rgb(14, 17, 24))
             weightSum = 4f
         }
         fun addEditorTool(iconRes: Int, title: String, action: () -> Unit) {
@@ -1403,7 +1507,7 @@ p{
             openEditorBottomSheet("Kanvas", "Pilih aspect ratio kanvas", ratioSheetBody)
         }
         addEditorTool(R.drawable.ic_sparkles, "Latar") {
-            openEditorBottomSheet("Latar belakang", "Mode latar & warna solid", bgSheetBody)
+            openEditorBottomSheet("Latar belakang", "Mode latar & pemilih warna", bgSheetBody)
         }
         addEditorTool(R.drawable.ic_gauge, "Waktu") {
             openEditorBottomSheet("Durasi & Kecepatan", "", timeSheetBody)
@@ -1422,10 +1526,10 @@ p{
         val intro = card()
         intro.background = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.rgb(14, 41, 88), Color.rgb(11, 24, 52))
+            intArrayOf(Color.rgb(22, 30, 48), Color.rgb(18, 22, 33))
         ).apply {
             cornerRadius = dp(20).toFloat()
-            setStroke(dp(1), Color.rgb(36, 78, 145))
+            setStroke(dp(1), Color.rgb(45, 62, 95))
         }
         intro.addView(label("PROMPT STUDIO · VISUAL CONTROLS", 10, accent, true))
         intro.addView(space(7))
@@ -1438,7 +1542,7 @@ p{
         promptProjectSummary = label("", 10, accent, true).apply {
             typeface = Typeface.MONOSPACE
             setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = rounded(Color.rgb(10, 24, 50), 12)
+            background = rounded(Color.rgb(16, 20, 30), 12)
         }
         intro.addView(space(10))
         intro.addView(promptProjectSummary)
@@ -2003,10 +2107,10 @@ p{
         val summaryCard = card().apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(14, 38, 80), Color.rgb(10, 22, 46))
+                intArrayOf(Color.rgb(22, 29, 44), Color.rgb(18, 22, 31))
             ).apply {
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.rgb(38, 84, 152))
+                setStroke(dp(1), Color.rgb(45, 62, 95))
             }
         }
         summaryCard.addView(cardHeader(R.drawable.ic_film, "Kanvas aktif", "HUD MONITOR"))
@@ -2206,7 +2310,7 @@ p{
             max = 100
             progress = 0
             progressTintList = ColorStateList.valueOf(accent)
-            progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(24, 38, 66))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.rgb(34, 40, 54))
         }
         statusCard.addView(space(9))
         statusCard.addView(progress, LinearLayout.LayoutParams(-1, dp(7)))
@@ -2229,16 +2333,7 @@ p{
         }
         statusCard.addView(space(7))
         statusCard.addView(renderLogScroll, LinearLayout.LayoutParams(-1, dp(142)))
-        val logActions = horizontal()
-        logActions.addView(button("Salin log", false).apply {
-            setOnClickListener { copyRenderLog() }
-        }, LinearLayout.LayoutParams(0, dp(40), 1f))
-        logActions.addView(spaceWidth(8))
-        logActions.addView(button("Simpan log .txt", true).apply {
-            setOnClickListener { saveRenderLog() }
-        }, LinearLayout.LayoutParams(0, dp(40), 1f))
-        statusCard.addView(space(8))
-        statusCard.addView(logActions)
+
         content.addView(statusCard)
         content.addView(space(12))
         return page.first
@@ -2323,7 +2418,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.10.3")
+        infoRow(app, "Versi", "0.10.4")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2859,7 +2954,7 @@ p{
         val thumb = FrameLayout(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(15, 45, 95), Color.rgb(10, 20, 42))
+                intArrayOf(Color.rgb(25, 36, 58), Color.rgb(18, 22, 32))
             ).apply {
                 cornerRadius = dp(12).toFloat()
                 setStroke(dp(1), accentLine)
@@ -2983,7 +3078,7 @@ p{
         previewStartPositionMs = positionMs.coerceIn(0, durationMs)
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewIsPlaying = true
-        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Pause"
+        updatePlayPauseIcons(true)
         fullscreenPlayPauseButton?.text = "Pause"
         updateTimelinePosition(previewStartPositionMs)
         previewHandler.removeCallbacks(previewTicker)
@@ -3004,7 +3099,7 @@ p{
         if (previewPageReady) seekPreviewAnimation(safePosition / 1000.0, resume = false)
         previewStartPositionMs = safePosition
         updateTimelinePosition(safePosition)
-        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
+        updatePlayPauseIcons(false)
         fullscreenPlayPauseButton?.text = "Play"
     }
 
@@ -3030,7 +3125,9 @@ p{
         if (!::timeline.isInitialized || !::timelineLabel.isInitialized) return
         val durationMs = getDurationSeconds() * 1000
         val safePosition = positionMs.coerceIn(0, durationMs)
-        timeline.progress = (safePosition.toLong() * timeline.max / durationMs.coerceAtLeast(1)).toInt()
+        val pVal = (safePosition.toLong() * timeline.max / durationMs.coerceAtLeast(1)).toInt()
+        timeline.progress = pVal
+        if (::timelineFilmstrip.isInitialized) timelineFilmstrip.progress = pVal
         timelineLabel.text = formatTime(safePosition) + " / " + formatTime(durationMs)
         fullscreenTimeLabel?.text = formatTime(safePosition) + " / " + formatTime(durationMs)
         fullscreenSeekBar?.progress = if (::timeline.isInitialized) timeline.progress else 0
@@ -3051,30 +3148,22 @@ p{
         val originalIndex = originalParent.indexOfChild(preview)
         val originalLayoutParams = preview.layoutParams
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(3, 5, 11)) }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(6, 8, 12)) }
 
-        // Dedicated safe area for the canvas. The WebView is placed inside an
-        // aspect-locked frame instead of stretching to the whole phone display.
         val canvasHost = FrameLayout(this)
         root.addView(canvasHost, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         ).apply {
-            leftMargin = dp(12)
-            rightMargin = dp(12)
-            topMargin = dp(82)
-            bottomMargin = dp(126)
+            leftMargin = dp(8)
+            rightMargin = dp(8)
+            topMargin = dp(16)
+            bottomMargin = dp(74)
         })
 
         val canvasFrame = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(6, 10, 20))
+            setBackgroundColor(Color.rgb(10, 12, 18))
             clipToOutline = true
-            background = rounded(Color.rgb(6, 10, 20), 14)
-            foreground = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.rgb(34, 54, 92))
-            }
         }
         originalParent.removeView(preview)
         canvasFrame.addView(preview, FrameLayout.LayoutParams(
@@ -3113,71 +3202,54 @@ p{
             fitFullscreenCanvas()
         }
 
-        val topBar = LinearLayout(this).apply {
+        // Ultra-minimal bottom control bar (like 1001058831.jpg): [Play/Pause] [0:00] [SeekBar] [0:08] [Close]
+        val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(13), dp(7), dp(7), dp(7))
-            background = bordered(Color.argb(235, 10, 16, 30), 18, strokeColor)
+            setPadding(dp(12), dp(8), dp(12), dp(10))
+            setBackgroundColor(Color.argb(220, 14, 17, 24))
         }
-        val fullTitle = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        val playButton = android.widget.ImageButton(this).apply {
+            setImageResource(if (previewIsPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+            imageTintList = ColorStateList.valueOf(textPrimary)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = ripple(rounded(Color.TRANSPARENT, 16), 16)
+            contentDescription = "Play atau Pause"
+            setOnClickListener {
+                if (previewIsPlaying) pausePreview() else playPreview()
+                updatePlayPauseIcons(previewIsPlaying)
+            }
         }
-        fullTitle.addView(label("DANZKU · LIVE PREVIEW", 9, accent, true))
-        val size = resolveSize()
-        val ratioText = if (selectedResolution == "Custom") {
-            "${size.first}×${size.second}"
-        } else selectedRatio
-        fullTitle.addView(label(
-            "${selectedResolution} · $ratioText · ${size.first}×${size.second}",
-            10, textPrimary, true
-        ))
-        topBar.addView(fullTitle)
+        fullscreenPlayPauseButton = playButton
+        bottomBar.addView(playButton, LinearLayout.LayoutParams(dp(38), dp(38)))
+        bottomBar.addView(spaceWidth(6))
 
-        val closeButton = smallTextButton("Tutup  ✕")
-        closeButton.contentDescription = "Tutup layar penuh"
-        closeButton.setOnClickListener { dialog.dismiss() }
-        topBar.addView(closeButton)
-        root.addView(topBar, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(54), Gravity.TOP
-        ).apply {
-            leftMargin = dp(12)
-            topMargin = dp(12)
-            rightMargin = dp(12)
-        })
-
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(13), dp(7), dp(13), dp(9))
-            background = bordered(Color.argb(240, 10, 16, 30), 20, strokeColor)
-        }
-        val timeRow = horizontal()
-        timeRow.addView(label("TIMELINE PREVIEW", 9, textSecondary, true),
-            LinearLayout.LayoutParams(0, -2, 1f))
         fullscreenTimeLabel = label(
             formatTime(currentPreviewPositionMs()) + " / " + formatTime(getDurationSeconds() * 1000),
-            10, accent, true
+            10, textSecondary, true
         ).apply { typeface = Typeface.MONOSPACE }
-        timeRow.addView(fullscreenTimeLabel)
-        controls.addView(timeRow)
+        bottomBar.addView(fullscreenTimeLabel)
+        bottomBar.addView(spaceWidth(8))
 
         val fullTimeline = android.widget.SeekBar(this).apply {
             max = 10_000
             progress = if (::timeline.isInitialized) timeline.progress else 0
             progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(textPrimary)
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 private var resumeAfterScrub = false
-                override fun onProgressChanged(
-                    seekBar: android.widget.SeekBar?,
-                    value: Int,
-                    fromUser: Boolean
-                ) {
-                    if (!fromUser) return
-                    val durationMs = getDurationSeconds() * 1000
-                    val positionMs = durationMs * value / 10_000
-                    updateTimelinePosition(positionMs)
-                    seekPreviewAnimation(positionMs / 1000.0, resume = false)
+                override fun onProgressChanged(seekBar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        val durationMs = getDurationSeconds() * 1000
+                        val positionMs = durationMs * value / 10_000
+                        if (::timeline.isInitialized) timeline.progress = value
+                        if (::timelineFilmstrip.isInitialized) timelineFilmstrip.progress = value
+                        val text = formatTime(positionMs) + " / " + formatTime(durationMs)
+                        if (::timelineLabel.isInitialized) timelineLabel.text = text
+                        fullscreenTimeLabel?.text = text
+                        seekPreviewAnimation(positionMs / 1000.0, resume = false)
+                    }
                 }
                 override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {
                     resumeAfterScrub = previewIsPlaying
@@ -3185,8 +3257,7 @@ p{
                 }
                 override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
                     val durationMs = getDurationSeconds() * 1000
-                    val seekProgress = seekBar?.progress ?: timeline.progress
-                    val positionMs = durationMs * seekProgress / 10_000
+                    val positionMs = durationMs * progress / 10_000
                     seekPreviewAnimation(positionMs / 1000.0, resume = resumeAfterScrub)
                     if (resumeAfterScrub) startPreviewPlayback(positionMs)
                     resumeAfterScrub = false
@@ -3194,33 +3265,19 @@ p{
             })
         }
         fullscreenSeekBar = fullTimeline
-        controls.addView(fullTimeline, LinearLayout.LayoutParams(-1, dp(32)))
+        bottomBar.addView(fullTimeline, LinearLayout.LayoutParams(0, -2, 1f))
+        bottomBar.addView(spaceWidth(6))
 
-        val controlRow = horizontal()
-        val playButton = button(if (previewIsPlaying) "Pause" else "Play", true)
-        fullscreenPlayPauseButton = playButton
-        playButton.setOnClickListener {
-            if (previewIsPlaying) pausePreview() else playPreview()
-            playButton.text = if (previewIsPlaying) "Pause" else "Play"
-        }
-        controlRow.addView(playButton, LinearLayout.LayoutParams(0, dp(42), 1f))
-        controlRow.addView(spaceWidth(8))
-        controlRow.addView(button("Reset", false).apply {
-            setOnClickListener {
-                stopPreview()
-                fullTimeline.progress = 0
-            }
-        }, LinearLayout.LayoutParams(0, dp(42), 0.72f))
-        controls.addView(controlRow)
-        root.addView(controls, FrameLayout.LayoutParams(
+        val closeBtn = smallTextButton("✕")
+        closeBtn.contentDescription = "Keluar layar penuh"
+        closeBtn.setOnClickListener { dialog.dismiss() }
+        bottomBar.addView(closeBtn, LinearLayout.LayoutParams(dp(38), dp(34)))
+
+        root.addView(bottomBar, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM
-        ).apply {
-            leftMargin = dp(12)
-            rightMargin = dp(12)
-            bottomMargin = dp(12)
-        })
+        ))
 
         dialog.setContentView(root)
         dialog.setOnDismissListener {
@@ -3239,7 +3296,7 @@ p{
         previewFullscreenDialog = dialog
         dialog.show()
         dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.rgb(3, 5, 11)))
+            setBackgroundDrawable(ColorDrawable(Color.rgb(6, 8, 12)))
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             decorView.systemUiVisibility =
@@ -3292,7 +3349,7 @@ p{
                 preview.loadDataWithBaseURL(
                     "https://appassets.androidplatform.net/", emptyStateHtml, "text/html", "UTF-8", null
                 )
-                if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
+                updatePlayPauseIcons(false)
                 refreshHtmlValidationUi()
                 updateEditorCanvasSummary()
                 toast("Semua kode berhasil dihapus")
@@ -3443,6 +3500,9 @@ p{
     }
 
     private fun setChoice(key: String, value: String) {
+        if (key == "ratio" && ratioCardTiles.isNotEmpty()) {
+            refreshRatioCardTiles()
+        }
         groupSelections[key] = value
         groupButtons[key]?.forEach { (option, button) ->
             val active = option == value
@@ -3642,6 +3702,14 @@ p{
             if (::speedInput.isInitialized && !speedInput.hasFocus() &&
                 speedInput.text.toString() != projectSettings.playbackSpeed.toString()
             ) speedInput.setText(projectSettings.playbackSpeed.toString())
+            if (::speedSeek.isInitialized && !speedSeek.isPressed) {
+                speedSeek.progress = ((projectSettings.playbackSpeed - 0.25) / 0.05).toInt().coerceIn(0, 75)
+            }
+            if (::speedValueLabel.isInitialized) {
+                speedValueLabel.text = String.format(java.util.Locale.US, "%.2f×", projectSettings.playbackSpeed)
+            }
+            if (::bgHsvPicker.isInitialized) bgHsvPicker.setHexColor(selectedBackgroundColor)
+            if (ratioCardTiles.isNotEmpty()) refreshRatioCardTiles()
             if (::promptSpeedInput.isInitialized && !promptSpeedInput.hasFocus() &&
                 promptSpeedInput.text.toString() != projectSettings.playbackSpeed.toString()
             ) promptSpeedInput.setText(projectSettings.playbackSpeed.toString())
@@ -4074,7 +4142,7 @@ p{
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewHandler.removeCallbacks(previewTicker)
         if (::previewPlayPauseButton.isInitialized) {
-            previewPlayPauseButton.text = if (wasPlaying) "Pause" else "Play"
+            updatePlayPauseIcons(wasPlaying)
         }
         saveProjectSettings()
         val html = injectProjectSettingsIntoHtml(rawHtml)
@@ -4537,7 +4605,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.3 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.4 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4556,7 +4624,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.10.3 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.10.4 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
