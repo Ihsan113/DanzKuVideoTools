@@ -151,6 +151,12 @@ class MainActivity : Activity() {
     private val pages = linkedMapOf<String, View>()
     private val navItems = mutableMapOf<String, LinearLayout>()
     private var activeTab = "home"
+    private var currentProjectName = "Proyek Motion"
+    private lateinit var mainTopBar: View
+    private lateinit var mainTopDivider: View
+    private lateinit var mainBottomDivider: View
+    private lateinit var editorProjectTitleLabel: TextView
+    private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
     private var selectedResolution = "1080p"
@@ -341,6 +347,7 @@ p{
             setBackgroundColor(fieldColor)
             gravity = Gravity.CENTER_VERTICAL
         }
+        mainTopBar = topBar
         val logoTile = FrameLayout(this).apply { background = primaryFill(11) }
         logoTile.addView(
             iconView(R.drawable.ic_play, 20, accentOn),
@@ -362,7 +369,8 @@ p{
         }
         topBar.addView(version)
         root.addView(topBar)
-        root.addView(View(this).apply { setBackgroundColor(strokeColor) }, LinearLayout.LayoutParams(-1, dp(1)))
+        mainTopDivider = View(this).apply { setBackgroundColor(strokeColor) }
+        root.addView(mainTopDivider, LinearLayout.LayoutParams(-1, dp(1)))
 
         screenHost = FrameLayout(this)
         root.addView(screenHost, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -387,7 +395,8 @@ p{
             screenHost.addView(view, FrameLayout.LayoutParams(-1, -1))
         }
 
-        root.addView(View(this).apply { setBackgroundColor(strokeColor) }, LinearLayout.LayoutParams(-1, dp(1)))
+        mainBottomDivider = View(this).apply { setBackgroundColor(strokeColor) }
+        root.addView(mainBottomDivider, LinearLayout.LayoutParams(-1, dp(1)))
         bottomNavigation = horizontal().apply {
             setPadding(dp(10), dp(7), dp(10), dp(8))
             setBackgroundColor(fieldColor)
@@ -395,11 +404,11 @@ p{
             weightSum = 5f
         }
         root.addView(bottomNavigation, LinearLayout.LayoutParams(-1, dp(66)))
-        addNavItem("home", R.drawable.ic_house, "Beranda")
-        addNavItem("editor", R.drawable.ic_code, "Editor")
+        addNavItem("home", R.drawable.ic_house, "Home")
         addNavItem("prompt", R.drawable.ic_sparkles, "Prompt")
-        addNavItem("export", R.drawable.ic_clapperboard, "Ekspor")
+        addCreateNavItem()
         addNavItem("projects", R.drawable.ic_folder_open, "Proyek")
+        addNavItem("settings", R.drawable.ic_settings, "Atur")
 
         val rootFrame = FrameLayout(this)
         rootFrame.addView(root, FrameLayout.LayoutParams(-1, -1))
@@ -560,6 +569,14 @@ p{
             if (renderInProgress) toast("Render sedang berjalan") else hideRenderOverlay()
             return
         }
+        if (activeTab == "export") {
+            navigateTo("editor")
+            return
+        }
+        if (activeTab == "editor") {
+            navigateTo("home")
+            return
+        }
         super.onBackPressed()
     }
 
@@ -636,7 +653,7 @@ p{
             )
             isClickable = true
             isFocusable = true
-            setOnClickListener { navigateTo("editor") }
+            setOnClickListener { showNewProjectSheet() }
         }
         val plusBadge = FrameLayout(this).apply {
             background = bordered(Color.argb(56, 255, 255, 255), 24, Color.argb(110, 255, 255, 255))
@@ -724,47 +741,250 @@ p{
         return page.first
     }
 
+    private fun openEditorBottomSheet(title: String, subtitle: String, sheetBody: LinearLayout) {
+        activeEditorSheet?.dismiss()
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(165, 2, 4, 10))
+            setOnClickListener { dialog.dismiss() }
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(22))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadii = floatArrayOf(
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(1), strokeColor)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+        val handle = View(this).apply {
+            background = rounded(strokeColor, 4)
+        }
+        sheet.addView(handle, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(12)
+        })
+        val header = horizontal()
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        titleCol.addView(label(title, 16, textPrimary, true))
+        titleCol.addView(space(2))
+        titleCol.addView(label(subtitle, 10, textSecondary, false))
+        header.addView(titleCol)
+        val doneBtn = smallTextButton("Selesai")
+        doneBtn.setOnClickListener { dialog.dismiss() }
+        header.addView(doneBtn)
+        sheet.addView(header)
+        sheet.addView(space(12))
+
+        (sheetBody.parent as? ViewGroup)?.removeView(sheetBody)
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(sheetBody, FrameLayout.LayoutParams(-1, -2))
+        }
+        sheet.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply {
+            weight = 1f
+        })
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            topMargin = dp(84)
+        })
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dialog.setOnDismissListener {
+            (sheetBody.parent as? ViewGroup)?.removeView(sheetBody)
+            if (activeEditorSheet == dialog) activeEditorSheet = null
+        }
+        activeEditorSheet = dialog
+        dialog.show()
+    }
+
+    private fun showNewProjectSheet() {
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(175, 2, 4, 10))
+            setOnClickListener { dialog.dismiss() }
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadii = floatArrayOf(
+                    dp(26).toFloat(), dp(26).toFloat(),
+                    dp(26).toFloat(), dp(26).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(1), strokeColor)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+        sheet.addView(View(this).apply { background = rounded(strokeColor, 4) },
+            LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(14)
+            })
+        sheet.addView(label("Buat Proyek Baru", 19, textPrimary, true))
+        sheet.addView(space(4))
+        sheet.addView(label("Beri nama proyek lalu pilih rasio kanvas sebelum masuk ke editor.", 11, textSecondary, false))
+        sheet.addView(space(14))
+
+        sheet.addView(label("Nama proyek", 11, textSecondary, true))
+        sheet.addView(space(6))
+        val nameInput = EditText(this).apply {
+            hint = "Mis. Motion Promo 4K"
+            setText(currentProjectName)
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            textSize = 14f
+            isSingleLine = true
+            setPadding(dp(14), 0, dp(14), 0)
+            background = fieldBg(14)
+        }
+        sheet.addView(nameInput, LinearLayout.LayoutParams(-1, dp(46)))
+        sheet.addView(space(14))
+
+        sheet.addView(label("Aspect ratio cepat", 11, textSecondary, true))
+        sheet.addView(space(7))
+        var chosenRatio = selectedRatio
+        val ratioRow = horizontal()
+        val ratioBtns = mutableMapOf<String, Button>()
+        fun updateQuickRatioUi() {
+            ratioBtns.forEach { (r, b) ->
+                val active = r == chosenRatio
+                b.setTextColor(if (active) accentOn else textPrimary)
+                b.background = chipBackground(active)
+            }
+        }
+        listOf("16:9", "9:16", "1:1", "4:5").forEach { r ->
+            val b = Button(this).apply {
+                text = r
+                textSize = 12f
+                isAllCaps = false
+                setTypeface(typeface, Typeface.BOLD)
+                minWidth = 0
+                minimumHeight = dp(38)
+                stateListAnimator = null
+                setOnClickListener {
+                    chosenRatio = r
+                    updateQuickRatioUi()
+                }
+            }
+            ratioBtns[r] = b
+            ratioRow.addView(b, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                if (ratioRow.childCount > 0) marginStart = dp(6)
+            })
+        }
+        updateQuickRatioUi()
+        sheet.addView(ratioRow)
+        sheet.addView(space(18))
+
+        val startBtn = button("Mulai Edit  →", true).apply {
+            textSize = 14f
+            setOnClickListener {
+                val entered = nameInput.text.toString().trim()
+                if (entered.isNotEmpty()) currentProjectName = entered
+                if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
+                selectedRatio = chosenRatio
+                setChoice("ratio", chosenRatio)
+                updateCustomRows()
+                updatePreviewViewport()
+                saveProjectSettings()
+                dialog.dismiss()
+                navigateTo("editor")
+            }
+        }
+        sheet.addView(startBtn, LinearLayout.LayoutParams(-1, dp(48)))
+        sheet.addView(space(8))
+        val importBtn = button("Impor File .html ke Proyek", false).apply {
+            setOnClickListener {
+                val entered = nameInput.text.toString().trim()
+                if (entered.isNotEmpty()) currentProjectName = entered
+                if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
+                selectedRatio = chosenRatio
+                setChoice("ratio", chosenRatio)
+                updateCustomRows()
+                updatePreviewViewport()
+                saveProjectSettings()
+                dialog.dismiss()
+                navigateTo("editor")
+                importHtml()
+            }
+        }
+        sheet.addView(importBtn, LinearLayout.LayoutParams(-1, dp(44)))
+
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dialog.show()
+    }
+
     private fun buildEditorPage(): ScrollView {
         val page = pageScroll()
         val content = page.second
-        // CapCut-style Compact Studio Top Bar
-        val editorHeader = horizontal()
-        editorHeader.addView(label("Studio Editor", 19, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        val exportShortcut = button("Ekspor  ↑", true).apply {
-            textSize = 12f
-            minWidth = 0
-            setPadding(dp(18), 0, dp(18), 0)
-            contentDescription = "Buka pengaturan ekspor"
-            setOnClickListener { navigateTo("export") }
-        }
-        editorHeader.addView(exportShortcut, LinearLayout.LayoutParams(-2, dp(38)))
-        content.addView(editorHeader)
-        content.addView(space(10))
 
-        val previewCard = card()
-        val previewHeader = horizontal()
-        previewHeader.addView(iconBox(R.drawable.ic_film, 30, 16))
-        previewHeader.addView(spaceWidth(9))
-        previewHeader.addView(label("Preview", 15, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        previewRatioBadge = label("16:9", 10, accent, true).apply {
+        // Full-Screen CapCut Editor Top Bar: [←] [Project Name + Ratio] [Penuh] [Ekspor]
+        val editorHeader = horizontal().apply {
+            setPadding(0, dp(2), 0, dp(4))
+        }
+        val backHomeBtn = smallTextButton("←")
+        backHomeBtn.contentDescription = "Kembali ke Beranda"
+        backHomeBtn.setOnClickListener { navigateTo("home") }
+        editorHeader.addView(backHomeBtn, LinearLayout.LayoutParams(dp(40), dp(36)))
+        editorHeader.addView(spaceWidth(8))
+
+        val titleWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        editorProjectTitleLabel = label(currentProjectName, 15, textPrimary, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        titleWrap.addView(editorProjectTitleLabel)
+        editorHeader.addView(titleWrap)
+
+        previewRatioBadge = label("16:9", 10, accentEnd, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(9), dp(5), dp(9), dp(5))
             background = bordered(accentDim, 10, accentLine)
         }
-        previewHeader.addView(previewRatioBadge)
-        previewHeader.addView(spaceWidth(6))
+        editorHeader.addView(previewRatioBadge)
+        editorHeader.addView(spaceWidth(6))
+
         val fullscreen = smallTextButton("Penuh")
         fullscreen.contentDescription = "Tampilkan preview layar penuh"
         fullscreen.setOnClickListener { openFullscreenPreview() }
-        previewHeader.addView(fullscreen)
-        previewHeader.addView(spaceWidth(6))
-        val refresh = smallTextButton("Refresh")
-        refresh.contentDescription = "Muat ulang preview HTML"
-        refresh.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
-        previewHeader.addView(refresh)
-        previewCard.addView(previewHeader)
-        previewCard.addView(space(10))
+        editorHeader.addView(fullscreen)
+        editorHeader.addView(spaceWidth(6))
 
+        val exportShortcut = button("Ekspor", true).apply {
+            textSize = 12f
+            minWidth = 0
+            setPadding(dp(16), 0, dp(16), 0)
+            contentDescription = "Buka pengaturan ekspor"
+            setOnClickListener { navigateTo("export") }
+        }
+        editorHeader.addView(exportShortcut, LinearLayout.LayoutParams(-2, dp(36)))
+        content.addView(editorHeader)
+        content.addView(space(10))
+
+        // Large CapCut Cinema Preview Stage
+        val previewCard = card()
         preview = WebView(this).apply {
             setBackgroundColor(Color.rgb(6, 10, 20))
             settings.javaScriptEnabled = true
@@ -794,7 +1014,7 @@ p{
             clipToOutline = true
             foreground = GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
-                cornerRadius = dp(17).toFloat()
+                cornerRadius = dp(18).toFloat()
                 setStroke(dp(1), Color.rgb(34, 54, 92))
             }
         }
@@ -831,10 +1051,10 @@ p{
             }
         }
         previewStage.addView(hudReticle, FrameLayout.LayoutParams(-1, -1))
-        previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(292)))
-        editorCanvasSummary = label("", 10, accent, true).apply {
+        previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(332)))
+        editorCanvasSummary = label("", 10, accentEnd, true).apply {
             typeface = Typeface.MONOSPACE
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             background = bordered(fieldColor, 10, strokeColor)
         }
         previewCard.addView(space(8))
@@ -848,15 +1068,21 @@ p{
         previewStage.post { updatePreviewViewport() }
         previewCard.addView(space(10))
 
+        // CapCut Transport & Timeline Track
         val timeRow = horizontal()
-        timeRow.addView(label("Timeline", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        timelineLabel = label(formatTime(0) + " / " + formatTime(getDurationSeconds() * 1000), 11, accent, true).apply {
+        timelineLabel = label(formatTime(0) + " / " + formatTime(getDurationSeconds() * 1000), 11, accentEnd, true).apply {
             typeface = Typeface.MONOSPACE
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            background = bordered(fieldColor, 8, strokeColor)
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+            background = bordered(fieldColor, 10, strokeColor)
         }
         timeRow.addView(timelineLabel)
+        timeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val refresh = smallTextButton("Refresh")
+        refresh.contentDescription = "Muat ulang preview HTML"
+        refresh.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
+        timeRow.addView(refresh)
         previewCard.addView(timeRow)
+
         timeline = android.widget.SeekBar(this).apply {
             max = 10_000
             progress = 0
@@ -885,7 +1111,7 @@ p{
             })
         }
         previewCard.addView(timeline)
-        previewCard.addView(space(3))
+        previewCard.addView(space(4))
         val playbackControls = horizontal()
         previewPlayPauseButton = button("Play", true).apply {
             setOnClickListener {
@@ -900,91 +1126,13 @@ p{
         playbackControls.addView(stopPreviewButton, LinearLayout.LayoutParams(0, dp(44), 1f))
         previewCard.addView(playbackControls)
         content.addView(previewCard)
-        content.addView(space(11))
-
-        // CapCut-style Docked Inspector Tabs (Kanvas · Latar · Waktu · Kode)
-        val inspectorTabsRow = horizontal().apply {
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            background = bordered(fieldColor, 18, strokeColor)
-            weightSum = 4f
-        }
-        val inspectorTabButtons = mutableMapOf<String, Button>()
-        val inspectorCards = mutableMapOf<String, LinearLayout>()
-        var activeInspectorTab = "canvas"
-        fun selectInspectorTab(tabKey: String) {
-            activeInspectorTab = tabKey
-            inspectorCards.forEach { (k, cardView) ->
-                cardView.visibility = if (k == tabKey) View.VISIBLE else View.GONE
-            }
-            inspectorTabButtons.forEach { (k, btn) ->
-                val active = k == tabKey
-                btn.setTextColor(if (active) accentOn else textSecondary)
-                btn.background = ripple(
-                    if (active) primaryFill(14) else rounded(Color.TRANSPARENT, 14),
-                    14
-                )
-            }
-        }
-        listOf(
-            "canvas" to "Kanvas",
-            "bg" to "Latar",
-            "time" to "Waktu",
-            "code" to "Kode"
-        ).forEach { (tabKey, tabLabel) ->
-            val btn = Button(this).apply {
-                text = tabLabel
-                textSize = 11.5f
-                isAllCaps = false
-                setTypeface(typeface, Typeface.BOLD)
-                minWidth = 0
-                minimumHeight = dp(36)
-                stateListAnimator = null
-                setOnClickListener { selectInspectorTab(tabKey) }
-            }
-            inspectorTabButtons[tabKey] = btn
-            inspectorTabsRow.addView(btn, LinearLayout.LayoutParams(0, dp(36), 1f))
-        }
-        content.addView(inspectorTabsRow)
         content.addView(space(10))
 
-        var projectCard = card()
-        inspectorCards["canvas"] = projectCard
-        projectCard.addView(cardHeader(R.drawable.ic_sliders, "Kanvas", "UKURAN & RASIO"))
-        projectCard.addView(space(12))
-
-        projectCard.addView(label("Resolusi kanvas", 11, textSecondary, true))
+        // Build Bottom-Sheet Content Panels (kept alive across sheet open/close)
+        val ratioSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        ratioSheetBody.addView(label("Aspect ratio kanvas", 11, textSecondary, true))
         addChoiceGroup(
-            projectCard, "resolution",
-            listOf("720p", "1080p", "2K", "4K", "Custom"),
-            selectedResolution
-        ) {
-            selectedResolution = it
-            updateCustomRows()
-            updatePreviewViewport()
-            saveProjectSettings()
-        }
-        customSizeRow = horizontal().apply { visibility = View.GONE }
-        customWidth = numberField("Lebar px", projectSettings.customWidth.toString())
-        customHeight = numberField("Tinggi px", projectSettings.customHeight.toString())
-        customSizeRow.addView(customWidth, LinearLayout.LayoutParams(0, dp(42), 1f))
-        customSizeRow.addView(spaceWidth(8))
-        customSizeRow.addView(customHeight, LinearLayout.LayoutParams(0, dp(42), 1f))
-        projectCard.addView(space(7))
-        projectCard.addView(customSizeRow)
-
-        customWidth.addTextChangedListener(projectSettingsWatcher {
-            updatePreviewViewport()
-            saveProjectSettings()
-        })
-        customHeight.addTextChangedListener(projectSettingsWatcher {
-            updatePreviewViewport()
-            saveProjectSettings()
-        })
-
-        projectCard.addView(space(12))
-        projectCard.addView(label("Aspect ratio", 11, textSecondary, true))
-        addChoiceGroup(
-            projectCard, "ratio",
+            ratioSheetBody, "ratio",
             listOf("16:9", "9:16", "1:1", "4:5", "21:9", "Custom"),
             selectedRatio
         ) {
@@ -999,8 +1147,8 @@ p{
         customRatioRow.addView(ratioNumerator, LinearLayout.LayoutParams(0, dp(42), 1f))
         customRatioRow.addView(spaceWidth(8))
         customRatioRow.addView(ratioDenominator, LinearLayout.LayoutParams(0, dp(42), 1f))
-        projectCard.addView(space(7))
-        projectCard.addView(customRatioRow)
+        ratioSheetBody.addView(space(8))
+        ratioSheetBody.addView(customRatioRow)
         val ratioProjectWatcher = projectSettingsWatcher {
             updatePreviewViewport()
             saveProjectSettings()
@@ -1008,14 +1156,10 @@ p{
         ratioNumerator.addTextChangedListener(ratioProjectWatcher)
         ratioDenominator.addTextChangedListener(ratioProjectWatcher)
 
-        content.addView(projectCard)
-        projectCard = card()
-        inspectorCards["bg"] = projectCard
-        projectCard.addView(cardHeader(R.drawable.ic_sparkles, "Background", "LATAR KANVAS"))
-        projectCard.addView(space(12))
-        projectCard.addView(label("Mode latar", 11, textSecondary, true))
+        val bgSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bgSheetBody.addView(label("Mode latar kanvas", 11, textSecondary, true))
         addChoiceGroup(
-            projectCard, "backgroundMode",
+            bgSheetBody, "backgroundMode",
             listOf("Original", "Solid", "Green Screen"),
             selectedBackgroundMode
         ) {
@@ -1062,8 +1206,8 @@ p{
         }
         backgroundRow.addView(spaceWidth(7))
         backgroundRow.addView(applyColor)
-        projectCard.addView(space(7))
-        projectCard.addView(backgroundRow)
+        bgSheetBody.addView(space(8))
+        bgSheetBody.addView(backgroundRow)
         val swatches = horizontal()
         listOf("#071321", "#FFFFFF", "#000000", "#00FF00", "#00AEEF", "#FFB000").forEach { hex ->
             val swatch = View(this).apply {
@@ -1085,10 +1229,10 @@ p{
                 if (swatches.childCount > 0) marginStart = dp(6)
             })
         }
-        projectCard.addView(space(7))
-        projectCard.addView(swatches)
-        projectCard.addView(space(4))
-        projectCard.addView(label(
+        bgSheetBody.addView(space(8))
+        bgSheetBody.addView(swatches)
+        bgSheetBody.addView(space(6))
+        bgSheetBody.addView(label(
             "Original mengikuti HTML · Solid memakai HEX pilihanmu · Green Screen memasang latar chroma key.",
             10, textSecondary, false
         ))
@@ -1100,16 +1244,12 @@ p{
             }
         })
 
-        content.addView(projectCard)
-        projectCard = card()
-        inspectorCards["time"] = projectCard
-        projectCard.addView(cardHeader(R.drawable.ic_gauge, "Waktu", "DURASI & KECEPATAN"))
-        projectCard.addView(space(12))
+        val timeSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val durationHeader = horizontal()
         durationHeader.addView(label("Durasi proyek", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        durationValueLabel = label(projectSettings.durationSeconds.toString() + " detik", 12, accent, true)
+        durationValueLabel = label(projectSettings.durationSeconds.toString() + " detik", 12, accentEnd, true)
         durationHeader.addView(durationValueLabel)
-        projectCard.addView(durationHeader)
+        timeSheetBody.addView(durationHeader)
         durationSeek = android.widget.SeekBar(this).apply {
             max = 29
             progress = projectSettings.durationSeconds - 1
@@ -1128,12 +1268,11 @@ p{
                 override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
             })
         }
-        projectCard.addView(durationSeek)
-
-        projectCard.addView(space(14))
-        projectCard.addView(label("Kecepatan animasi", 11, textSecondary, true))
+        timeSheetBody.addView(durationSeek)
+        timeSheetBody.addView(space(14))
+        timeSheetBody.addView(label("Kecepatan animasi", 11, textSecondary, true))
         addChoiceGroup(
-            projectCard, "videoSpeed",
+            timeSheetBody, "videoSpeed",
             listOf("0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×", "Custom"),
             selectedVideoSpeed
         ) {
@@ -1145,22 +1284,12 @@ p{
         customSpeedRow = horizontal().apply { visibility = View.GONE }
         speedInput = decimalField("Custom speed (0.25–4.0)", projectSettings.playbackSpeed.toString())
         customSpeedRow.addView(speedInput, LinearLayout.LayoutParams(-1, dp(42)))
-        projectCard.addView(space(7))
-        projectCard.addView(customSpeedRow)
+        timeSheetBody.addView(space(8))
+        timeSheetBody.addView(customSpeedRow)
         speedInput.addTextChangedListener(projectSettingsWatcher { saveProjectSettings() })
         updateTimelineDuration()
-        content.addView(projectCard)
-        updateCustomRows()
-        updateBackgroundControls()
-        updatePreviewViewport()
-        content.addView(space(11))
 
-        val sourceCard = card()
-        inspectorCards["code"] = sourceCard
-        sourceCard.addView(cardHeader(R.drawable.ic_code, "Source HTML", "FILE & KODE"))
-        sourceCard.addView(space(8))
-        sourceCard.addView(label("Kelola file dan edit struktur, style, serta script animasi.", 10, textSecondary, false))
-        sourceCard.addView(space(10))
+        val codeSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val sourceHeaderActions = horizontal()
         val importHeaderButton = smallTextButton("Impor")
         importHeaderButton.contentDescription = "Impor file HTML"
@@ -1173,11 +1302,11 @@ p{
         sourceHeaderActions.addView(spaceWidth(6))
         editorToggle = smallTextButton("Edit kode")
         sourceHeaderActions.addView(editorToggle, LinearLayout.LayoutParams(0, dp(40), 1f))
-        sourceCard.addView(sourceHeaderActions)
+        codeSheetBody.addView(sourceHeaderActions)
 
         editorPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            visibility = View.VISIBLE
         }
         editor = EditText(this).apply {
             setTextColor(textPrimary)
@@ -1189,20 +1318,24 @@ p{
                 android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             minLines = 8
-            maxLines = 16
+            maxLines = 15
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = fieldBg(14)
             setHorizontallyScrolling(false)
         }
         editorPanel.addView(space(10))
-        editorPanel.addView(editor, LinearLayout.LayoutParams(-1, dp(210)))
+        editorPanel.addView(editor, LinearLayout.LayoutParams(-1, dp(220)))
         val editorActions = horizontal()
         val update = button("Terapkan ke preview", true)
-        update.setOnClickListener { refreshPreview(); toast("Source diterapkan ke preview") }
+        update.setOnClickListener {
+            refreshPreview()
+            toast("Source diterapkan ke preview")
+            activeEditorSheet?.dismiss()
+        }
         editorActions.addView(update, LinearLayout.LayoutParams(-1, dp(44)))
         editorPanel.addView(space(9))
         editorPanel.addView(editorActions)
-        sourceCard.addView(editorPanel)
+        codeSheetBody.addView(editorPanel)
         editor.addTextChangedListener(projectSettingsWatcher {
             previewRuntimeError = null
             refreshHtmlValidationUi()
@@ -1212,18 +1345,52 @@ p{
             editorPanel.visibility = if (opening) View.VISIBLE else View.GONE
             editorToggle.text = if (opening) "Tutup kode" else "Edit kode"
         }
-        content.addView(sourceCard)
-        selectInspectorTab(activeInspectorTab)
-        content.addView(space(10))
+
+        // Validation Banner stays directly visible on Editor screen
         val editorBannerPair = createValidationBanner()
         editorValidationBanner = editorBannerPair.first
         editorValidationText = editorBannerPair.second
         content.addView(editorValidationBanner)
-        content.addView(space(12))
-        content.addView(button("Lanjut ke pengaturan ekspor", true).apply {
-            setOnClickListener { navigateTo("export") }
-        }, LinearLayout.LayoutParams(-1, dp(48)))
-        content.addView(space(12))
+        content.addView(space(8))
+
+        // CapCut Bottom Tool Bar (opens slide-up iOS Bottom Sheets)
+        val bottomToolBar = horizontal().apply {
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            background = bordered(cardColor, 20, strokeColor)
+            weightSum = 4f
+        }
+        fun addEditorTool(iconRes: Int, title: String, action: () -> Unit) {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                background = ripple(rounded(Color.TRANSPARENT, 14), 14)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { action() }
+            }
+            item.addView(iconBox(iconRes, 38, 18))
+            item.addView(space(6))
+            item.addView(label(title, 11, textPrimary, true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+            })
+            bottomToolBar.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        addEditorTool(R.drawable.ic_sliders, "Rasio") {
+            openEditorBottomSheet("Aspect Ratio", "Pilih rasio kanvas untuk proyek ini", ratioSheetBody)
+        }
+        addEditorTool(R.drawable.ic_sparkles, "Latar") {
+            openEditorBottomSheet("Latar Kanvas", "Atur mode latar & warna solid", bgSheetBody)
+        }
+        addEditorTool(R.drawable.ic_gauge, "Waktu") {
+            openEditorBottomSheet("Durasi & Kecepatan", "Sesuaikan panjang & tempo animasi", timeSheetBody)
+        }
+        addEditorTool(R.drawable.ic_code, "Kode") {
+            openEditorBottomSheet("Source HTML", "Impor atau edit kode animasi HTML", codeSheetBody)
+        }
+        content.addView(bottomToolBar)
+        content.addView(space(10))
         return page.first
     }
 
@@ -1802,11 +1969,15 @@ p{
     private fun buildExportPage(): ScrollView {
         val page = pageScroll()
         val content = page.second
-        content.addView(pageHeader(
-            "Ekspor video",
-            "Kanvas, background, durasi dan kecepatan diatur dari Editor. Di sini hanya pengaturan encoding."
-        ))
-        content.addView(space(14))
+        val exportHeader = horizontal().apply { setPadding(0, dp(2), 0, dp(4)) }
+        val backEditorBtn = smallTextButton("←")
+        backEditorBtn.contentDescription = "Kembali ke Editor"
+        backEditorBtn.setOnClickListener { navigateTo("editor") }
+        exportHeader.addView(backEditorBtn, LinearLayout.LayoutParams(dp(40), dp(36)))
+        exportHeader.addView(spaceWidth(10))
+        exportHeader.addView(label("Export Settings", 19, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(exportHeader)
+        content.addView(space(12))
 
         val summaryCard = card().apply {
             background = GradientDrawable(
@@ -1826,6 +1997,44 @@ p{
         updateExportProjectSummary()
         content.addView(summaryCard)
         content.addView(space(11))
+
+        val resolutionCard = card()
+        resolutionCard.addView(cardHeader(R.drawable.ic_sliders, "Resolusi output", "UKURAN PIXEL"))
+        resolutionCard.addView(space(10))
+        addChoiceGroup(
+            resolutionCard, "resolution",
+            listOf("720p", "1080p", "2K", "4K", "Custom"),
+            selectedResolution
+        ) {
+            selectedResolution = it
+            updateCustomRows()
+            updatePreviewViewport()
+            updateExportProjectSummary()
+            saveProjectSettings()
+        }
+        customSizeRow = horizontal().apply { visibility = View.GONE }
+        customWidth = numberField("Lebar px", projectSettings.customWidth.toString())
+        customHeight = numberField("Tinggi px", projectSettings.customHeight.toString())
+        customSizeRow.addView(customWidth, LinearLayout.LayoutParams(0, dp(42), 1f))
+        customSizeRow.addView(spaceWidth(8))
+        customSizeRow.addView(customHeight, LinearLayout.LayoutParams(0, dp(42), 1f))
+        resolutionCard.addView(space(7))
+        resolutionCard.addView(customSizeRow)
+        customWidth.addTextChangedListener(projectSettingsWatcher {
+            updatePreviewViewport()
+            updateExportProjectSummary()
+            saveProjectSettings()
+        })
+        customHeight.addTextChangedListener(projectSettingsWatcher {
+            updatePreviewViewport()
+            updateExportProjectSummary()
+            saveProjectSettings()
+        })
+        updateCustomRows()
+        updateBackgroundControls()
+        updatePreviewViewport()
+        content.addView(resolutionCard)
+        content.addView(space(10))
 
         val formatCard = card()
         formatCard.addView(cardHeader(R.drawable.ic_film, "Format output", "CONTAINER"))
@@ -2290,6 +2499,27 @@ p{
         parent.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
     }
 
+    private fun addCreateNavItem() {
+        val wrapper = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Buat proyek baru"
+            setOnClickListener { showNewProjectSheet() }
+        }
+        val pill = FrameLayout(this).apply {
+            background = ripple(primaryFill(16), 16)
+        }
+        val plusText = label("+", 22, accentOn, true).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+        }
+        pill.addView(plusText, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        wrapper.addView(pill, FrameLayout.LayoutParams(dp(48), dp(38), Gravity.CENTER))
+        bottomNavigation.addView(wrapper, LinearLayout.LayoutParams(0, -1, 1f).apply {
+            gravity = Gravity.CENTER
+        })
+    }
+
     private fun addNavItem(key: String, iconRes: Int, title: String) {
         val item = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2327,6 +2557,11 @@ p{
             return
         }
         activeTab = key
+        val fullWorkspace = (key == "editor" || key == "export")
+        if (::mainTopBar.isInitialized) mainTopBar.visibility = if (fullWorkspace) View.GONE else View.VISIBLE
+        if (::mainTopDivider.isInitialized) mainTopDivider.visibility = if (fullWorkspace) View.GONE else View.VISIBLE
+        if (::mainBottomDivider.isInitialized) mainBottomDivider.visibility = if (fullWorkspace) View.GONE else View.VISIBLE
+        if (::bottomNavigation.isInitialized) bottomNavigation.visibility = if (fullWorkspace) View.GONE else View.VISIBLE
         pages.forEach { (name, view) ->
             view.visibility = if (name == key) View.VISIBLE else View.INVISIBLE
         }
