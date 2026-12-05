@@ -2063,6 +2063,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewIsPlaying = true
         if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Pause"
+        fullscreenPlayPauseButton?.text = "Pause"
         updateTimelinePosition(previewStartPositionMs)
         previewHandler.removeCallbacks(previewTicker)
         if (!previewPageReady) return
@@ -2083,6 +2084,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         previewStartPositionMs = safePosition
         updateTimelinePosition(safePosition)
         if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
+        fullscreenPlayPauseButton?.text = "Play"
     }
 
     private fun stopPreview() {
@@ -2187,7 +2189,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 }
                 override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
                     val durationMs = getDurationSeconds() * 1000
-                    val positionMs = durationMs * fullTimeline.progress / 10_000
+                    val seekProgress = seekBar?.progress ?: timeline.progress
+                    val positionMs = durationMs * seekProgress / 10_000
                     seekPreviewAnimation(positionMs / 1000.0, resume = resumeAfterScrub)
                     if (resumeAfterScrub) startPreviewPlayback(positionMs)
                     resumeAfterScrub = false
