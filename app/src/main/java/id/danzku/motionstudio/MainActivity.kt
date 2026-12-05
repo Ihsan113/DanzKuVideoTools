@@ -2,12 +2,14 @@ package id.danzku.motionstudio
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -23,6 +25,8 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -48,6 +52,12 @@ class MainActivity : Activity() {
     private lateinit var previewStage: FrameLayout
     private lateinit var previewViewport: FrameLayout
     private lateinit var previewRatioBadge: TextView
+    private lateinit var editorCanvasSummary: TextView
+    private lateinit var promptProjectSummary: TextView
+    private var previewFullscreenDialog: Dialog? = null
+    private var fullscreenPlayPauseButton: Button? = null
+    private var fullscreenTimeLabel: TextView? = null
+    private var fullscreenSeekBar: android.widget.SeekBar? = null
     private lateinit var editor: EditText
     private lateinit var editorPanel: LinearLayout
     private lateinit var editorToggle: Button
@@ -233,7 +243,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         brand.addView(label("DANZKU", 10, cyan, true))
         brand.addView(label("Motion Studio", 20, textPrimary, true))
         topBar.addView(brand)
-        val version = label("v0.9.9", 10, textSecondary, true)
+        val version = label("v0.10.0", 10, textSecondary, true)
         topBar.addView(version)
         root.addView(topBar)
 
@@ -386,10 +396,10 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         val previewCard = card()
         val previewHeader = horizontal()
-        previewHeader.addView(label("Canvas preview", 15, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        previewHeader.addView(label("Canvas preview", 14, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
         previewRatioBadge = label("16:9", 10, cyan, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setPadding(dp(9), dp(5), dp(9), dp(5))
             background = GradientDrawable().apply {
                 setColor(Color.rgb(14, 42, 58))
                 cornerRadius = dp(10).toFloat()
@@ -397,8 +407,14 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             }
         }
         previewHeader.addView(previewRatioBadge)
-        previewHeader.addView(spaceWidth(8))
+        previewHeader.addView(spaceWidth(6))
+        val fullscreen = smallTextButton("Penuh")
+        fullscreen.contentDescription = "Tampilkan preview layar penuh"
+        fullscreen.setOnClickListener { openFullscreenPreview() }
+        previewHeader.addView(fullscreen)
+        previewHeader.addView(spaceWidth(6))
         val refresh = smallTextButton("Refresh")
+        refresh.contentDescription = "Muat ulang preview HTML"
         refresh.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
         previewHeader.addView(refresh)
         previewCard.addView(previewHeader)
@@ -471,6 +487,14 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }
         previewStage.addView(hudReticle, FrameLayout.LayoutParams(-1, -1))
         previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(238)))
+        editorCanvasSummary = label("", 10, cyan, true).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(Color.rgb(11, 34, 49), 10)
+        }
+        previewCard.addView(space(8))
+        previewCard.addView(editorCanvasSummary)
+        updateEditorCanvasSummary()
         previewStage.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 updatePreviewViewport()
@@ -733,21 +757,23 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         content.addView(space(11))
 
         val sourceCard = card()
-        val sourceHeader = horizontal()
-        val sourceTitle = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        sourceTitle.addView(label("Source HTML", 14, textPrimary, true))
-        sourceTitle.addView(label("Edit struktur, style, dan script", 10, textSecondary, false))
-        sourceHeader.addView(sourceTitle)
-        val importHeaderButton = smallTextButton("Impor HTML")
+        sourceCard.addView(label("Source HTML", 14, textPrimary, true))
+        sourceCard.addView(space(3))
+        sourceCard.addView(label("Kelola file dan edit struktur, style, serta script animasi.", 10, textSecondary, false))
+        sourceCard.addView(space(9))
+        val sourceHeaderActions = horizontal()
+        val importHeaderButton = smallTextButton("Impor")
+        importHeaderButton.contentDescription = "Impor file HTML"
         importHeaderButton.setOnClickListener { importHtml() }
-        sourceHeader.addView(importHeaderButton)
-        sourceHeader.addView(spaceWidth(6))
-        editorToggle = smallTextButton("Buka editor")
-        sourceHeader.addView(editorToggle)
-        sourceCard.addView(sourceHeader)
+        sourceHeaderActions.addView(importHeaderButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+        sourceHeaderActions.addView(spaceWidth(6))
+        val clearHeaderButton = dangerSmallTextButton("Hapus kode")
+        clearHeaderButton.setOnClickListener { clearEditorCode() }
+        sourceHeaderActions.addView(clearHeaderButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+        sourceHeaderActions.addView(spaceWidth(6))
+        editorToggle = smallTextButton("Edit kode")
+        sourceHeaderActions.addView(editorToggle, LinearLayout.LayoutParams(0, dp(40), 1f))
+        sourceCard.addView(sourceHeaderActions)
 
         editorPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -770,12 +796,12 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         }
         editorPanel.addView(space(10))
         editorPanel.addView(editor, LinearLayout.LayoutParams(-1, dp(210)))
-        val sourceActions = horizontal()
+        val editorActions = horizontal()
         val update = button("Terapkan ke preview", true)
         update.setOnClickListener { refreshPreview(); toast("Source diterapkan ke preview") }
-        sourceActions.addView(update, LinearLayout.LayoutParams(-1, dp(42)))
+        editorActions.addView(update, LinearLayout.LayoutParams(-1, dp(44)))
         editorPanel.addView(space(9))
-        editorPanel.addView(sourceActions)
+        editorPanel.addView(editorActions)
         sourceCard.addView(editorPanel)
         editor.addTextChangedListener(projectSettingsWatcher {
             previewRuntimeError = null
@@ -784,7 +810,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         editorToggle.setOnClickListener {
             val opening = editorPanel.visibility != View.VISIBLE
             editorPanel.visibility = if (opening) View.VISIBLE else View.GONE
-            editorToggle.text = if (opening) "Tutup editor" else "Buka editor"
+            editorToggle.text = if (opening) "Tutup kode" else "Edit kode"
         }
         content.addView(sourceCard)
         content.addView(space(10))
@@ -820,6 +846,14 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             "Pilih tampilan, gerakan, ukuran, warna, dan durasi di bawah. Prompt akan dirakit otomatis tanpa perlu mengedit instruksi panjang.",
             11, textSecondary, false
         ))
+        promptProjectSummary = label("", 10, cyan, true).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(Color.rgb(9, 34, 49), 10)
+        }
+        intro.addView(space(10))
+        intro.addView(promptProjectSummary)
+        updatePromptProjectSummary()
         content.addView(intro)
         content.addView(space(10))
         val promptBannerPair = createValidationBanner()
@@ -1462,35 +1496,64 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
         val engineCard = card()
         engineCard.addView(sectionTitle("Render engine", "HARDWARE / CPU"))
+        var softwarePanelExpanded = selectedRenderEngine == "Software"
+        val softwareOptionsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (softwarePanelExpanded) View.VISIBLE else View.GONE
+        }
+        val softwareOptionsToggle = smallTextButton("")
+        fun updateSoftwareOptionsDisclosure() {
+            softwareOptionsPanel.visibility = if (softwarePanelExpanded) View.VISIBLE else View.GONE
+            softwareOptionsToggle.text = if (softwarePanelExpanded) {
+                "Pengaturan software lanjutan  ▲"
+            } else {
+                "Software lanjutan · $selectedRenderSpeed / CPU $selectedCpuThreads  ▼"
+            }
+        }
+        softwareOptionsToggle.setOnClickListener {
+            softwarePanelExpanded = !softwarePanelExpanded
+            updateSoftwareOptionsDisclosure()
+        }
+        updateSoftwareOptionsDisclosure()
         addChoiceGroup(engineCard, "renderEngine", listOf("Auto", "Hardware", "Software"), selectedRenderEngine) {
             selectedRenderEngine = it
             prefs.edit().putString("render_engine", it).apply()
+            if (it == "Software") softwarePanelExpanded = true
+            updateSoftwareOptionsDisclosure()
         }
-        engineCard.addView(space(5))
+        engineCard.addView(space(6))
         engineCard.addView(label(
-            "Auto memprioritaskan encoder hardware lalu fallback bila tidak tersedia. Hardware wajib MediaCodec hardware (MP4 H.264/H.265, tanpa fallback). Software memakai FFmpeg x264/x265 di CPU.",
+            "Auto memakai hardware lebih dulu dan beralih ke Software jika perlu. Hardware wajib MediaCodec yang kompatibel. Software memakai FFmpeg di CPU.",
             10, textSecondary, false
         ))
-        engineCard.addView(space(12))
-        engineCard.addView(label("Kecepatan encoder software", 11, textSecondary, true))
-        addChoiceGroup(engineCard, "renderSpeed", listOf("Fast", "Balanced", "Quality"), selectedRenderSpeed) {
+        engineCard.addView(space(10))
+        engineCard.addView(softwareOptionsToggle, LinearLayout.LayoutParams(-1, dp(40)))
+        softwareOptionsPanel.addView(space(10))
+        softwareOptionsPanel.addView(label("Kecepatan encoder software", 11, textSecondary, true))
+        addChoiceGroup(softwareOptionsPanel, "renderSpeed", listOf("Fast", "Balanced", "Quality"), selectedRenderSpeed) {
             selectedRenderSpeed = it
+            updateSoftwareOptionsDisclosure()
             refreshPresetSelection()
         }
-        engineCard.addView(space(5))
-        engineCard.addView(label("Fast: ultrafast · Balanced: veryfast · Quality: medium", 10, textSecondary, false))
-        engineCard.addView(space(12))
-        engineCard.addView(label("CPU threads · software", 11, textSecondary, true))
-        addChoiceGroup(engineCard, "cpuThreads", listOf("Auto", "4", "6", "Max"), selectedCpuThreads) { value ->
+        softwareOptionsPanel.addView(space(5))
+        softwareOptionsPanel.addView(label(
+            "Fast: ultrafast · Balanced: veryfast · Quality: medium",
+            10, textSecondary, false
+        ))
+        softwareOptionsPanel.addView(space(11))
+        softwareOptionsPanel.addView(label("CPU threads · software", 11, textSecondary, true))
+        addChoiceGroup(softwareOptionsPanel, "cpuThreads", listOf("Auto", "4", "6", "Max"), selectedCpuThreads) { value ->
             selectedCpuThreads = value
             prefs.edit().putString("cpu_threads", value).apply()
+            updateSoftwareOptionsDisclosure()
         }
-        engineCard.addView(space(5))
-        engineCard.addView(label(
+        softwareOptionsPanel.addView(space(5))
+        softwareOptionsPanel.addView(label(
             Runtime.getRuntime().availableProcessors().toString() +
                 " logical cores terdeteksi. Max memakai semua thread yang dilaporkan sistem.",
             10, textSecondary, false
         ))
+        engineCard.addView(softwareOptionsPanel)
         content.addView(engineCard)
         content.addView(space(12))
 
@@ -1605,7 +1668,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val app = card()
         app.addView(label("Aplikasi", 15, textPrimary, true))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.9.9")
+        infoRow(app, "Versi", "0.10.0")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -1664,6 +1727,24 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
                 "CUSTOM"
             } else selectedRatio
         }
+        updateEditorCanvasSummary()
+    }
+
+    private fun updateEditorCanvasSummary() {
+        if (!::editorCanvasSummary.isInitialized) return
+        val size = try { resolveSize() } catch (_: Throwable) { 0 to 0 }
+        val ratioText = if (selectedResolution == "Custom") "Custom" else selectedRatio
+        editorCanvasSummary.text =
+            "${selectedResolution}  ·  ${size.first}×${size.second} px  ·  $ratioText"
+    }
+
+    private fun updatePromptProjectSummary() {
+        if (!::promptProjectSummary.isInitialized) return
+        val size = try { resolveSize() } catch (_: Throwable) { 0 to 0 }
+        val ratioText = if (selectedResolution == "Custom") "Custom" else selectedRatio
+        val speed = try { getPlaybackSpeed() } catch (_: Throwable) { projectSettings.playbackSpeed }
+        promptProjectSummary.text =
+            "AKTIF  ·  ${selectedResolution}  ·  ${size.first}×${size.second}  ·  $ratioText  ·  ${getDurationSeconds()}s  ·  ${speed}×  ·  $selectedBackgroundMode"
     }
 
     private fun pageScroll(): Pair<ScrollView, LinearLayout> {
@@ -2028,6 +2109,201 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
         val safePosition = positionMs.coerceIn(0, durationMs)
         timeline.progress = (safePosition.toLong() * timeline.max / durationMs.coerceAtLeast(1)).toInt()
         timelineLabel.text = formatTime(safePosition) + " / " + formatTime(durationMs)
+        fullscreenTimeLabel?.text = formatTime(safePosition) + " / " + formatTime(durationMs)
+        fullscreenSeekBar?.progress = if (::timeline.isInitialized) timeline.progress else 0
+    }
+
+    private fun openFullscreenPreview() {
+        if (!::preview.isInitialized) return
+        if (renderInProgress) {
+            toast("Preview layar penuh tidak tersedia saat render")
+            return
+        }
+        if (previewFullscreenDialog?.isShowing == true) return
+        val originalParent = preview.parent as? ViewGroup ?: run {
+            toast("Preview belum siap ditampilkan")
+            return
+        }
+        val originalIndex = originalParent.indexOfChild(preview)
+        val originalLayoutParams = preview.layoutParams
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        originalParent.removeView(preview)
+        root.addView(preview, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(7), dp(7), dp(7))
+            background = rounded(Color.argb(224, 8, 18, 31), 15)
+        }
+        val fullTitle = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        fullTitle.addView(label("DANZKU · LIVE PREVIEW", 9, cyan, true))
+        val ratioText = if (selectedResolution == "Custom") {
+            "${projectSettings.customWidth}×${projectSettings.customHeight}"
+        } else selectedRatio
+        fullTitle.addView(label("${selectedResolution} · $ratioText", 11, textPrimary, true))
+        topBar.addView(fullTitle)
+        val closeButton = smallTextButton("Tutup  ✕")
+        closeButton.contentDescription = "Tutup layar penuh"
+        closeButton.setOnClickListener { dialog.dismiss() }
+        topBar.addView(closeButton)
+        root.addView(topBar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(54), Gravity.TOP
+        ).apply {
+            leftMargin = dp(12)
+            topMargin = dp(14)
+            rightMargin = dp(12)
+        })
+
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(10))
+            background = rounded(Color.argb(232, 8, 18, 31), 18)
+        }
+        val fullTimeline = android.widget.SeekBar(this).apply {
+            max = 10_000
+            progress = if (::timeline.isInitialized) timeline.progress else 0
+            progressTintList = ColorStateList.valueOf(cyan)
+            thumbTintList = ColorStateList.valueOf(cyan)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                private var resumeAfterScrub = false
+                override fun onProgressChanged(seekBar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val durationMs = getDurationSeconds() * 1000
+                    val positionMs = durationMs * value / 10_000
+                    updateTimelinePosition(positionMs)
+                    seekPreviewAnimation(positionMs / 1000.0, resume = false)
+                }
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {
+                    resumeAfterScrub = previewIsPlaying
+                    if (previewIsPlaying) pausePreview()
+                }
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
+                    val durationMs = getDurationSeconds() * 1000
+                    val positionMs = durationMs * fullTimeline.progress / 10_000
+                    seekPreviewAnimation(positionMs / 1000.0, resume = resumeAfterScrub)
+                    if (resumeAfterScrub) startPreviewPlayback(positionMs)
+                    resumeAfterScrub = false
+                }
+            })
+        }
+        fullscreenSeekBar = fullTimeline
+        controls.addView(fullTimeline, LinearLayout.LayoutParams(-1, dp(31)))
+        val controlRow = horizontal()
+        val playButton = button(if (previewIsPlaying) "Pause" else "Play", true)
+        fullscreenPlayPauseButton = playButton
+        playButton.setOnClickListener {
+            if (previewIsPlaying) pausePreview() else playPreview()
+            playButton.text = if (previewIsPlaying) "Pause" else "Play"
+        }
+        controlRow.addView(playButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+        controlRow.addView(spaceWidth(8))
+        controlRow.addView(button("Reset", false).apply {
+            setOnClickListener {
+                stopPreview()
+                fullTimeline.progress = 0
+            }
+        }, LinearLayout.LayoutParams(0, dp(40), 0.8f))
+        controlRow.addView(spaceWidth(9))
+        fullscreenTimeLabel = label(
+            formatTime(currentPreviewPositionMs()) + " / " + formatTime(getDurationSeconds() * 1000),
+            10, cyan, true
+        ).apply { typeface = Typeface.MONOSPACE }
+        controlRow.addView(fullscreenTimeLabel)
+        controls.addView(controlRow)
+        root.addView(controls, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+        ).apply {
+            leftMargin = dp(12)
+            rightMargin = dp(12)
+            bottomMargin = dp(14)
+        })
+
+        dialog.setContentView(root)
+        dialog.setOnDismissListener {
+            (preview.parent as? ViewGroup)?.removeView(preview)
+            if (preview.parent == null) {
+                val safeIndex = originalIndex.coerceIn(0, originalParent.childCount)
+                originalParent.addView(preview, safeIndex, originalLayoutParams)
+            }
+            fullscreenPlayPauseButton = null
+            fullscreenTimeLabel = null
+            fullscreenSeekBar = null
+            previewFullscreenDialog = null
+            updatePreviewViewport()
+        }
+        previewFullscreenDialog = dialog
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.BLACK))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+        }
+    }
+
+    private fun clearEditorCode() {
+        if (renderInProgress) {
+            toast("Kode tidak bisa dihapus saat render berjalan")
+            return
+        }
+        if (!::editor.isInitialized || editor.text.isNullOrBlank()) {
+            toast("Source HTML sudah kosong")
+            return
+        }
+        val confirm = AlertDialog.Builder(this)
+            .setTitle("Hapus seluruh kode?")
+            .setMessage("Semua HTML, CSS, dan JavaScript di Editor akan dihapus. Tindakan ini tidak bisa dibatalkan.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus kode") { _, _ ->
+                if (previewIsPlaying) pausePreview()
+                previewHandler.removeCallbacks(previewTicker)
+                previewIsPlaying = false
+                previewPageReady = false
+                previewRuntimeError = null
+                previewStartPositionMs = 0
+                lastLoadedPreviewHtml = null
+                prefs.edit().putString("html", "").apply()
+                editor.setText("")
+                if (::timeline.isInitialized) updateTimelinePosition(0)
+                preview.stopLoading()
+                preview.webViewClient = WebViewClient()
+                val emptyStateHtml = """
+                    <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <style>
+                    *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;background:#081321;color:#eaf4fb;font-family:Arial,sans-serif}
+                    body{display:grid;place-items:center;text-align:center;padding:24px}
+                    main{max-width:520px}small{color:#4ed8e7;letter-spacing:.16em;font-weight:700}
+                    h2{font-size:clamp(20px,4vw,34px);margin:14px 0 8px}p{color:#91a4b8;font-size:14px;line-height:1.5}
+                    </style></head><body><main><small>DANZKU · EDITOR</small><h2>Belum ada kode HTML</h2>
+                    <p>Impor file HTML atau buka editor untuk mulai membuat visual animasi.</p></main></body></html>
+                """.trimIndent()
+                preview.loadDataWithBaseURL(
+                    "https://appassets.androidplatform.net/", emptyStateHtml, "text/html", "UTF-8", null
+                )
+                if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
+                refreshHtmlValidationUi()
+                updateEditorCanvasSummary()
+                toast("Semua kode berhasil dihapus")
+            }
+            .create()
+        confirm.setOnShowListener {
+            confirm.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.rgb(255, 132, 153))
+        }
+        confirm.show()
     }
 
     private fun jsDispatchFrameBlock(timeVar: String): String = """
@@ -2103,6 +2379,7 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
 
     override fun onDestroy() {
         previewHandler.removeCallbacksAndMessages(null)
+        previewFullscreenDialog?.dismiss()
         try { if (::preview.isInitialized) preview.destroy() } catch (_: Throwable) {}
         super.onDestroy()
     }
@@ -2340,6 +2617,8 @@ p{font-size:clamp(14px,2.5vw,28px);color:#c9dced;margin:0}
             val previewPosition = positionBeforeUpdate.coerceIn(0, updated.durationSeconds * 1000)
             applyProjectSettingsToPreview(previewPosition / 1000.0)
         }
+        updateEditorCanvasSummary()
+        updatePromptProjectSummary()
     }
 
     private fun syncSharedProjectControls() {
@@ -3263,7 +3542,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.9.9 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.0 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -3282,7 +3561,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.9.9 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.10.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
@@ -3376,11 +3655,21 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
 
     private fun smallTextButton(textValue: String) = Button(this).apply {
         text = textValue
-        textSize = 11f
+        textSize = 10.5f
         isAllCaps = false
         setTextColor(cyan)
         background = rounded(Color.rgb(25, 44, 60), 13)
-        minimumHeight = dp(34)
+        minimumHeight = dp(36)
+        stateListAnimator = null
+    }
+
+    private fun dangerSmallTextButton(textValue: String) = Button(this).apply {
+        text = textValue
+        textSize = 10.5f
+        isAllCaps = false
+        setTextColor(Color.rgb(255, 153, 170))
+        background = rounded(Color.rgb(60, 29, 42), 13)
+        minimumHeight = dp(36)
         stateListAnimator = null
     }
 
