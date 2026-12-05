@@ -149,6 +149,9 @@ class MainActivity : Activity() {
     private lateinit var mainTopDivider: View
     private lateinit var mainBottomDivider: View
     private lateinit var editorProjectTitleLabel: TextView
+    private lateinit var settingsLicenseBadge: TextView
+    private lateinit var settingsLicenseInput: EditText
+    private lateinit var homeLicenseBanner: TextView
     private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
@@ -356,7 +359,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.10.9", 10, textSecondary, true).apply {
+        val version = label("v0.11.0", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -418,6 +421,10 @@ p{
         refreshHomeRecent()
         refreshProjects()
         refreshPresetSelection()
+        refreshLicenseUi()
+        if (LicenseManager.currentState(this).licenseKey.isNotBlank()) {
+            LicenseManager.verifySavedToken(this) { _, _ -> refreshLicenseUi() }
+        }
         splash.postDelayed({ dismissSplash(splash) }, 1100L)
     }
 
@@ -713,6 +720,48 @@ p{
             navigateTo("settings")
         }, LinearLayout.LayoutParams(-1, dp(60)))
         content.addView(space(18))
+
+        content.addView(sectionTitle("Paket lisensi", "BELI VIA WHATSAPP"))
+        content.addView(space(8))
+        homeLicenseBanner = label("", 11, accentEnd, true).apply {
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = bordered(accentDim, 12, accentLine)
+        }
+        content.addView(homeLicenseBanner, LinearLayout.LayoutParams(-1, -2))
+        content.addView(space(10))
+
+        fun licensePlanTile(title: String, subtitle: String, badgeText: String, accentCol: Int): View {
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(13), dp(12), dp(13), dp(12))
+                background = ripple(bordered(cardColor, 16, strokeColor), 16)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { openWhatsAppPurchase(title, subtitle) }
+            }
+            tile.addView(label(badgeText, 9, accentCol, true).apply { letterSpacing = 0.06f })
+            tile.addView(space(4))
+            tile.addView(label(title, 14, textPrimary, true))
+            tile.addView(space(3))
+            tile.addView(label(subtitle, 10, textSecondary, false))
+            tile.addView(space(8))
+            tile.addView(label("Beli via WA  ›", 11, accentEnd, true))
+            return tile
+        }
+
+        val planRow1 = horizontal()
+        planRow1.addView(licensePlanTile("Harian", "Aktif 1 Hari", "DAILY", accentEnd), LinearLayout.LayoutParams(0, -2, 1f))
+        planRow1.addView(spaceWidth(9))
+        planRow1.addView(licensePlanTile("Mingguan", "Aktif 7 Hari", "WEEKLY", accentEnd), LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(planRow1)
+        content.addView(space(9))
+
+        val planRow2 = horizontal()
+        planRow2.addView(licensePlanTile("Bulanan", "Aktif 30 Hari", "POPULER", accent), LinearLayout.LayoutParams(0, -2, 1f))
+        planRow2.addView(spaceWidth(9))
+        planRow2.addView(licensePlanTile("Sekali Bayar", "Aktif Selamanya", "LIFETIME", warn), LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(planRow2)
+        content.addView(space(20))
 
         content.addView(sectionTitleAction("Proyek terbaru", "Lihat semua  ›") {
             navigateTo("projects")
@@ -2157,8 +2206,82 @@ p{
     private fun buildSettingsPage(): ScrollView {
         val page = pageScroll()
         val content = page.second
-        content.addView(pageHeader("Pengaturan", "Info engine render dan aplikasi."))
+        content.addView(pageHeader("Pengaturan", "Aktivasi lisensi, info engine, dan aplikasi."))
         content.addView(space(14))
+
+        val licenseCard = card()
+        licenseCard.addView(cardHeader(R.drawable.ic_sparkles, "Aktivasi Lisensi", "TOKEN PERANGKAT"))
+        licenseCard.addView(space(10))
+        settingsLicenseBadge = label("", 11, accentEnd, true).apply {
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = bordered(fieldColor, 10, strokeColor)
+        }
+        licenseCard.addView(settingsLicenseBadge, LinearLayout.LayoutParams(-1, -2))
+        licenseCard.addView(space(10))
+
+        settingsLicenseInput = EditText(this).apply {
+            hint = "Masukkan token (mis. DZK-XXXX-XXXX-XXXX)"
+            setText(LicenseManager.currentState(this@MainActivity).licenseKey)
+            setTextColor(textPrimary)
+            setHintTextColor(textSecondary)
+            textSize = 13f
+            isSingleLine = true
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(12), 0, dp(12), 0)
+            background = fieldBg(12)
+        }
+        licenseCard.addView(settingsLicenseInput, LinearLayout.LayoutParams(-1, dp(44)))
+        licenseCard.addView(space(10))
+
+        val licActions = horizontal()
+        val activateBtn = button("Aktifkan Token", true).apply {
+            setOnClickListener {
+                val token = settingsLicenseInput.text.toString().trim()
+                if (token.isEmpty()) {
+                    toast("Masukkan kode token terlebih dahulu")
+                    return@setOnClickListener
+                }
+                isEnabled = false
+                text = "Memeriksa…"
+                LicenseManager.activateToken(this@MainActivity, token) { ok, msg ->
+                    isEnabled = true
+                    text = "Aktifkan Token"
+                    refreshLicenseUi()
+                    toast(msg)
+                }
+            }
+        }
+        val checkBtn = button("Cek Status", false).apply {
+            setOnClickListener {
+                isEnabled = false
+                LicenseManager.verifySavedToken(this@MainActivity) { _, msg ->
+                    isEnabled = true
+                    refreshLicenseUi()
+                    toast(msg)
+                }
+            }
+        }
+        licActions.addView(activateBtn, LinearLayout.LayoutParams(0, dp(44), 1.2f))
+        licActions.addView(spaceWidth(8))
+        licActions.addView(checkBtn, LinearLayout.LayoutParams(0, dp(44), 0.8f))
+        licenseCard.addView(licActions)
+        licenseCard.addView(space(10))
+
+        val devId = LicenseManager.getDeviceId(this)
+        val sha1 = LicenseManager.getAppSha1(this).ifEmpty { "-" }
+        infoRow(licenseCard, "Device ID", devId)
+        infoRow(licenseCard, "APK SHA-1", sha1)
+        val copyShaBtn = smallTextButton("Salin Device ID & SHA-1")
+        copyShaBtn.setOnClickListener {
+            val clip = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clip.setPrimaryClip(ClipData.newPlainText("DanzKu Device Info", "Device ID: $devId
+SHA-1: $sha1"))
+            toast("Device ID & SHA-1 disalin")
+        }
+        licenseCard.addView(space(8))
+        licenseCard.addView(copyShaBtn, LinearLayout.LayoutParams(-1, dp(36)))
+        content.addView(licenseCard)
+        content.addView(space(10))
 
         val engine = card()
         engine.addView(cardHeader(R.drawable.ic_zap, "Render engine", "PERANGKAT INI"))
@@ -2174,7 +2297,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.10.9")
+        infoRow(app, "Versi", "0.11.0")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2186,6 +2309,35 @@ p{
         content.addView(space(10))
         content.addView(label("DanzKu Motion Studio · Create · Edit · Render", 11, textSecondary, false))
         return page.first
+    }
+
+    private fun refreshLicenseUi() {
+        val state = LicenseManager.currentState(this)
+        val text = if (state.active) {
+            val expLabel = if (state.expiresAt.equals("LIFETIME", true)) "Selamanya" else state.expiresAt.take(10)
+            "Lisensi Aktif · ${state.plan.uppercase()} · Berlaku s/d $expLabel"
+        } else {
+            "Belum aktif · Pilih paket di Beranda atau masukkan token di Pengaturan"
+        }
+        if (::settingsLicenseBadge.isInitialized) {
+            settingsLicenseBadge.text = text
+            settingsLicenseBadge.setTextColor(if (state.active) accentEnd else warn)
+        }
+        if (::homeLicenseBanner.isInitialized) {
+            homeLicenseBanner.text = if (state.active) text else "Status: Belum aktif · Beli paket di bawah lalu aktivasi di Pengaturan"
+            homeLicenseBanner.setTextColor(if (state.active) accentEnd else textSecondary)
+        }
+    }
+
+    private fun openWhatsAppPurchase(planTitle: String, planDetail: String) {
+        val devId = LicenseManager.getDeviceId(this)
+        val msg = "Halo Admin DanzKu, saya ingin membeli lisensi *$planTitle* ($planDetail) untuk DanzKu Motion Studio.\nDevice ID: $devId"
+        val waUrl = "https://wa.me/${BuildConfig.WHATSAPP_ADMIN_NUMBER}?text=${Uri.encode(msg)}"
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)))
+        } catch (_: Throwable) {
+            toast("Tidak bisa membuka WhatsApp")
+        }
     }
 
     private fun currentCanvasAspectRatio(): Double {
@@ -3925,6 +4077,16 @@ p{
 
     private fun renderLocal() {
         if (renderInProgress) return
+        if (!LicenseManager.isLicensed(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Lisensi Diperlukan")
+                .setMessage("Ekspor video memerlukan token lisensi aktif. Beli paket via WhatsApp di Beranda atau masukkan token di Pengaturan.")
+                .setPositiveButton("Input Token") { _, _ -> navigateTo("settings") }
+                .setNeutralButton("Lihat Paket") { _, _ -> navigateTo("home") }
+                .setNegativeButton("Tutup", null)
+                .show()
+            return
+        }
         val rawHtml = editor.text.toString()
         if (rawHtml.isBlank()) { toast("HTML masih kosong"); return }
 
@@ -4266,7 +4428,7 @@ Return ONE complete, self-contained HTML document with inline CSS and JavaScript
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.9 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.0 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4285,7 +4447,7 @@ Return ONE complete, self-contained HTML document with inline CSS and JavaScript
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.10.9 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.11.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."

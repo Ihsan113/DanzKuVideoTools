@@ -5,6 +5,11 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 ## UI/UX redesign
 The interface follows a green-teal dark design system (CapCut/InShot-style flow): splash, Home, Editor with grouped Canvas / Background / Time cards, Export, a full-screen render progress overlay with a result state, and Projects. Only the presentation layer changed; the render pipeline and project logic are untouched. See `UI_UX_ROADMAP.md` for scope, rules and the on-device test checklist.
 
+## Version 0.11.0 (versionCode 29) — Device-Bound License System
+- **Home License Packages (`Harian`, `Mingguan`, `Bulanan`, `Sekali Bayar`):** Clicking any package opens WhatsApp (`WHATSAPP_ADMIN_NUMBER`) with a pre-filled purchase message and Device ID.
+- **Settings Token Activation:** Input and verify license tokens (`LicenseManager.kt`) against `LICENSE_API_BASE_URL` (`https://danzku.betterseed.my.id`), displaying Device ID and APK SHA-1.
+- **GitHub Actions Configurable:** `DANZKU_LICENSE_URL`, `DANZKU_WA_NUMBER`, and `DANZKU_APK_SHA1` can be configured via GitHub repository variables.
+
 ## Version 0.10.9 (versionCode 28) — Strict Draft Isolation & Deletion Cleanup
 - **Prevented Ghost Draft Resurrection:** `saveCurrentDraft()` no longer creates a draft when `currentDraftId` is blank, and `deleteDraft()` clears active draft prefs, `editor` HTML, preview cache, and Undo/Redo stacks.
 - **Clean New Project & Import Flow:** `commitNewProject()` assigns the new `currentDraftId`, resets `editor` and Undo/Redo stacks before `applyPreset()`, and `onActivityResult()` persists imported HTML directly to the active draft.

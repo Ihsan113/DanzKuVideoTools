@@ -44,10 +44,44 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Prepare release keystore if configured
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/danzku-release.jks
+            echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/app/danzku-release.jks" >> "$GITHUB_ENV"
+            echo "HAS_KEYSTORE=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_KEYSTORE=false" >> "$GITHUB_ENV"
+          fi
 
-      - name: Upload APK
+      - name: Build APK
+        env:
+          DANZKU_LICENSE_URL: ${{ vars.DANZKU_LICENSE_URL || 'https://danzku.betterseed.my.id' }}
+          DANZKU_WA_NUMBER: ${{ vars.DANZKU_WA_NUMBER || '6283174042483' }}
+          DANZKU_APK_SHA1: ${{ vars.DANZKU_APK_SHA1 || '63:97:5E:EC:FE:03:46:C6:EC:2D:83:FB:3D:3B:86:9E:82:48:CA:DA' }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ "$HAS_KEYSTORE" = "true" ]; then
+            gradle --no-daemon assembleRelease
+          else
+            gradle --no-daemon assembleDebug
+          fi
+
+      - name: Upload Release APK
+        if: env.HAS_KEYSTORE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: danzku-motion-studio-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Debug APK
+        if: env.HAS_KEYSTORE != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: danzku-motion-studio-debug-apk
