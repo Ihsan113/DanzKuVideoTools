@@ -96,6 +96,7 @@ class MainActivity : Activity() {
     private val groupButtons = mutableMapOf<String, MutableList<Pair<String, Button>>>()
     private val groupSelections = mutableMapOf<String, String>()
     private lateinit var screenHost: FrameLayout
+    private lateinit var appTopBar: LinearLayout
     private lateinit var bottomNavigation: LinearLayout
     private lateinit var recentHomeContainer: LinearLayout
     private lateinit var projectsContainer: LinearLayout
@@ -327,7 +328,8 @@ p{
         topBar.addView(brand)
         val version = label("v0.10.1", 10, textSecondary, true)
         topBar.addView(version)
-        root.addView(topBar)
+        appTopBar = topBar
+        root.addView(appTopBar)
 
         screenHost = FrameLayout(this)
         root.addView(screenHost, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -468,17 +470,82 @@ p{
         return page.first
     }
 
-    private fun buildEditorPage(): ScrollView {
+    private fun buildEditorPage(): View {
         val page = pageScroll()
         val content = page.second
-        content.addView(sectionTitle("Editor", "HTML / CSS / JS"))
+
+        // Editor workspace: fixed header and tool dock, with the existing project controls
+        // kept inside the scrollable work area.
+        val workspace = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(20, 22, 25))
+        }
+        val editorHeader = horizontal().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(24, 26, 29))
+                setStroke(dp(1), Color.rgb(41, 47, 52))
+            }
+        }
+        val backButton = label("‹", 29, textPrimary, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(3))
+            background = rounded(Color.rgb(37, 40, 44), 14)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Kembali ke beranda"
+            setOnClickListener { navigateTo("home") }
+        }
+        editorHeader.addView(backButton, LinearLayout.LayoutParams(dp(42), dp(42)))
+
+        val editorHeading = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), 0, dp(4), 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        editorHeading.addView(label("DANZKU MOTION STUDIO", 9, cyan, true))
+        editorHeading.addView(label("Editor", 18, textPrimary, true))
+        editorHeader.addView(editorHeading)
+
+        val helpButton = label("?", 16, textPrimary, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Color.rgb(37, 40, 44), 14)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Bantuan editor"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Panduan Editor")
+                    .setMessage(
+                        "DanzKu mengedit proyek animasi berbasis HTML, CSS, dan JavaScript.\n\n" +
+                            "• Preview menampilkan halaman HTML aktif.\n" +
+                            "• Play, Reset, dan timeline mengontrol waktu animasi.\n" +
+                            "• Canvas mengatur resolusi, rasio, background, durasi, dan kecepatan.\n" +
+                            "• Kode untuk mengimpor, menghapus, atau mengedit source HTML.\n" +
+                            "• Prompt AI membantu menyusun instruksi visual.\n" +
+                            "• Ekspor membuka pengaturan codec dan mesin render lokal."
+                    )
+                    .setPositiveButton("Mengerti", null)
+                    .show()
+            }
+        }
+        editorHeader.addView(spaceWidth(7))
+        editorHeader.addView(helpButton, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+        val headerExport = button("Ekspor", true).apply {
+            textSize = 11f
+            setOnClickListener { navigateTo("export") }
+        }
+        editorHeader.addView(spaceWidth(7))
+        editorHeader.addView(headerExport, LinearLayout.LayoutParams(dp(76), dp(40)))
+        workspace.addView(editorHeader, LinearLayout.LayoutParams(-1, dp(56)))
+
         content.addView(space(5))
-        content.addView(label("Susun halaman animasi dan periksa hasilnya sebelum render.", 12, textSecondary, false))
-        content.addView(space(12))
 
         val previewCard = card()
         val previewHeader = horizontal()
-        previewHeader.addView(label("Canvas preview", 14, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        previewHeader.addView(label("Preview", 14, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
         previewRatioBadge = label("16:9", 10, cyan, true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(9), dp(5), dp(9), dp(5))
@@ -568,7 +635,7 @@ p{
             }
         }
         previewStage.addView(hudReticle, FrameLayout.LayoutParams(-1, -1))
-        previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(238)))
+        previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(292)))
         editorCanvasSummary = label("", 10, cyan, true).apply {
             typeface = Typeface.MONOSPACE
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -586,7 +653,7 @@ p{
         previewCard.addView(space(10))
 
         val timeRow = horizontal()
-        timeRow.addView(label("Timeline preview", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        timeRow.addView(label("Timeline", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
         timelineLabel = label(formatTime(0) + " / " + formatTime(getDurationSeconds() * 1000), 11, cyan, true).apply {
             typeface = Typeface.MONOSPACE
             setPadding(dp(8), dp(3), dp(8), dp(3))
@@ -594,6 +661,28 @@ p{
         }
         timeRow.addView(timelineLabel)
         previewCard.addView(timeRow)
+
+        // The current renderer handles one deterministic HTML scene, not video/audio clip tracks.
+        val htmlSceneTrack = horizontal().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(Color.rgb(7, 17, 28), 11)
+        }
+        htmlSceneTrack.addView(iconView(R.drawable.ic_film, 19, cyan),
+            LinearLayout.LayoutParams(dp(24), dp(24)))
+        val htmlSceneCopy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        htmlSceneCopy.addView(label("HTML Motion", 11, textPrimary, true))
+        htmlSceneCopy.addView(label("Satu scene · playhead animasi", 9, textSecondary, false))
+        htmlSceneTrack.addView(htmlSceneCopy)
+        htmlSceneTrack.addView(label("1 TRACK", 9, cyan, true))
+        previewCard.addView(space(7))
+        previewCard.addView(htmlSceneTrack)
+        previewCard.addView(space(3))
+
         timeline = android.widget.SeekBar(this).apply {
             max = 10_000
             progress = 0
@@ -624,12 +713,12 @@ p{
         previewCard.addView(timeline)
         previewCard.addView(space(3))
         val playbackControls = horizontal()
-        previewPlayPauseButton = button("Play", true).apply {
+        previewPlayPauseButton = button("▶ Putar", true).apply {
             setOnClickListener {
                 if (previewIsPlaying) pausePreview() else playPreview()
             }
         }
-        val stopPreviewButton = button("Reset", false).apply {
+        val stopPreviewButton = button("↺ Awal", false).apply {
             setOnClickListener { stopPreview() }
         }
         playbackControls.addView(previewPlayPauseButton, LinearLayout.LayoutParams(0, dp(44), 1f))
@@ -901,11 +990,86 @@ p{
         editorValidationText = editorBannerPair.second
         content.addView(editorValidationBanner)
         content.addView(space(12))
-        content.addView(button("Lanjut ke pengaturan ekspor", true).apply {
-            setOnClickListener { navigateTo("export") }
-        }, LinearLayout.LayoutParams(-1, dp(48)))
         content.addView(space(12))
-        return page.first
+
+        val editorToolDock = horizontal().apply {
+            gravity = Gravity.CENTER
+            weightSum = 5f
+            setPadding(dp(5), dp(4), dp(5), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(24, 26, 29))
+                setStroke(dp(1), Color.rgb(41, 47, 52))
+            }
+        }
+
+        val editorToolItems = mutableMapOf<String, Triple<LinearLayout, ImageView, TextView>>()
+
+        fun selectEditorTool(selectedTitle: String) {
+            editorToolItems.forEach { (title, item) ->
+                val selected = title == selectedTitle
+                item.first.background = rounded(
+                    if (selected) Color.rgb(31, 56, 57) else Color.TRANSPARENT,
+                    12
+                )
+                item.second.imageTintList = ColorStateList.valueOf(if (selected) cyan else textSecondary)
+                item.third.setTextColor(if (selected) cyan else textSecondary)
+            }
+        }
+
+        fun addEditorTool(iconRes: Int, title: String, action: () -> Unit) {
+            val tool = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(5), dp(2), dp(4))
+                background = rounded(Color.TRANSPARENT, 12)
+                isClickable = true
+                isFocusable = true
+                contentDescription = title
+            }
+            val toolIcon = iconView(iconRes, 21, textSecondary)
+            val toolLabel = label(title, 9, textSecondary, true).apply {
+                gravity = Gravity.CENTER
+                isSingleLine = true
+                maxLines = 1
+            }
+            tool.addView(
+                toolIcon,
+                LinearLayout.LayoutParams(dp(25), dp(25)).apply { gravity = Gravity.CENTER }
+            )
+            tool.addView(space(3))
+            tool.addView(toolLabel)
+            editorToolItems[title] = Triple(tool, toolIcon, toolLabel)
+            tool.setOnClickListener {
+                selectEditorTool(title)
+                action()
+            }
+            editorToolDock.addView(tool, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+
+        addEditorTool(R.drawable.ic_sliders, "Canvas") {
+            page.first.post { page.first.smoothScrollTo(0, projectCard.top) }
+        }
+        addEditorTool(R.drawable.ic_code, "Kode") {
+            if (editorPanel.visibility != View.VISIBLE) {
+                editorPanel.visibility = View.VISIBLE
+                editorToggle.text = "Tutup kode"
+            }
+            page.first.post { page.first.smoothScrollTo(0, sourceCard.top) }
+        }
+        addEditorTool(R.drawable.ic_sparkles, "Prompt AI") {
+            navigateTo("prompt")
+        }
+        addEditorTool(R.drawable.ic_upload, "Impor") {
+            importHtml()
+        }
+        addEditorTool(R.drawable.ic_clapperboard, "Ekspor") {
+            navigateTo("export")
+        }
+        selectEditorTool("Canvas")
+
+        workspace.addView(page.first, LinearLayout.LayoutParams(-1, 0, 1f))
+        workspace.addView(editorToolDock, LinearLayout.LayoutParams(-1, dp(70)))
+        return workspace
     }
 
     private fun buildPromptPage(): ScrollView {
@@ -1783,7 +1947,7 @@ p{
         val aspect = currentCanvasAspectRatio()
 
         val availableWidth = previewStage.width.takeIf { it > 0 } ?: dp(320)
-        val availableHeight = dp(220)
+        val availableHeight = dp(270)
         val targetWidth: Int
         val targetHeight: Int
         if (availableWidth.toDouble() / availableHeight > aspect) {
@@ -1950,6 +2114,12 @@ p{
             return
         }
         activeTab = key
+        if (::appTopBar.isInitialized) {
+            appTopBar.visibility = if (key == "editor") View.GONE else View.VISIBLE
+        }
+        if (::bottomNavigation.isInitialized) {
+            bottomNavigation.visibility = if (key == "editor") View.GONE else View.VISIBLE
+        }
         pages.forEach { (name, view) ->
             view.visibility = if (name == key) View.VISIBLE else View.INVISIBLE
         }
@@ -2142,8 +2312,8 @@ p{
         previewStartPositionMs = positionMs.coerceIn(0, durationMs)
         previewStartRealtimeMs = SystemClock.elapsedRealtime()
         previewIsPlaying = true
-        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Pause"
-        fullscreenPlayPauseButton?.text = "Pause"
+        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Ⅱ Jeda"
+        fullscreenPlayPauseButton?.text = "Ⅱ Jeda"
         updateTimelinePosition(previewStartPositionMs)
         previewHandler.removeCallbacks(previewTicker)
         if (!previewPageReady) return
@@ -2163,8 +2333,8 @@ p{
         if (previewPageReady) seekPreviewAnimation(safePosition / 1000.0, resume = false)
         previewStartPositionMs = safePosition
         updateTimelinePosition(safePosition)
-        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "Play"
-        fullscreenPlayPauseButton?.text = "Play"
+        if (::previewPlayPauseButton.isInitialized) previewPlayPauseButton.text = "▶ Putar"
+        fullscreenPlayPauseButton?.text = "▶ Putar"
     }
 
     private fun stopPreview() {
@@ -2527,6 +2697,15 @@ p{
             "(function(t){try{$dispatchBlock}catch(e){}})($animationTime);",
             null
         )
+    }
+
+    @Deprecated("Use the system back dispatcher")
+    override fun onBackPressed() {
+        if (activeTab == "editor") {
+            navigateTo("home")
+            return
+        }
+        super.onBackPressed()
     }
 
     override fun onPause() {
