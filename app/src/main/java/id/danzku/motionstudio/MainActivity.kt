@@ -152,6 +152,8 @@ class MainActivity : Activity() {
     private lateinit var settingsLicenseBadge: TextView
     private lateinit var settingsLicenseInput: EditText
     private lateinit var homeLicenseBanner: TextView
+    private lateinit var homePlansContainer: LinearLayout
+    private var loadedHomePlans: List<LicensePlan> = emptyList()
     private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
@@ -422,6 +424,7 @@ p{
         refreshProjects()
         refreshPresetSelection()
         refreshLicenseUi()
+        refreshHomePlans()
         if (LicenseManager.currentState(this).licenseKey.isNotBlank()) {
             LicenseManager.verifySavedToken(this) { _, _ -> refreshLicenseUi() }
         }
@@ -730,37 +733,10 @@ p{
         content.addView(homeLicenseBanner, LinearLayout.LayoutParams(-1, -2))
         content.addView(space(10))
 
-        fun licensePlanTile(title: String, subtitle: String, badgeText: String, accentCol: Int): View {
-            val tile = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(13), dp(12), dp(13), dp(12))
-                background = ripple(bordered(cardColor, 16, strokeColor), 16)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { openWhatsAppPurchase(title, subtitle) }
-            }
-            tile.addView(label(badgeText, 9, accentCol, true).apply { letterSpacing = 0.06f })
-            tile.addView(space(4))
-            tile.addView(label(title, 14, textPrimary, true))
-            tile.addView(space(3))
-            tile.addView(label(subtitle, 10, textSecondary, false))
-            tile.addView(space(8))
-            tile.addView(label("Beli via WA  ›", 11, accentEnd, true))
-            return tile
-        }
-
-        val planRow1 = horizontal()
-        planRow1.addView(licensePlanTile("Harian", "Aktif 1 Hari", "DAILY", accentEnd), LinearLayout.LayoutParams(0, -2, 1f))
-        planRow1.addView(spaceWidth(9))
-        planRow1.addView(licensePlanTile("Mingguan", "Aktif 7 Hari", "WEEKLY", accentEnd), LinearLayout.LayoutParams(0, -2, 1f))
-        content.addView(planRow1)
-        content.addView(space(9))
-
-        val planRow2 = horizontal()
-        planRow2.addView(licensePlanTile("Bulanan", "Aktif 30 Hari", "POPULER", accent), LinearLayout.LayoutParams(0, -2, 1f))
-        planRow2.addView(spaceWidth(9))
-        planRow2.addView(licensePlanTile("Sekali Bayar", "Aktif Selamanya", "LIFETIME", warn), LinearLayout.LayoutParams(0, -2, 1f))
-        content.addView(planRow2)
+        homePlansContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(homePlansContainer)
+        loadedHomePlans = LicenseManager.getCachedPlans(this)
+        renderHomePlanCards(loadedHomePlans)
         content.addView(space(20))
 
         content.addView(sectionTitleAction("Proyek terbaru", "Lihat semua  ›") {
@@ -2296,7 +2272,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.0")
+        infoRow(app, "Versi", "0.11.1")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2325,6 +2301,104 @@ p{
         if (::homeLicenseBanner.isInitialized) {
             homeLicenseBanner.text = if (state.active) text else "Status: Belum aktif · Beli paket di bawah lalu aktivasi di Pengaturan"
             homeLicenseBanner.setTextColor(if (state.active) accentEnd else textSecondary)
+        }
+        if (::homePlansContainer.isInitialized) {
+            val plansToShow = if (loadedHomePlans.isNotEmpty()) loadedHomePlans else LicenseManager.getCachedPlans(this)
+            renderHomePlanCards(plansToShow)
+        }
+    }
+
+    private fun refreshHomePlans() {
+        LicenseManager.fetchPlans(this) { _, plans ->
+            loadedHomePlans = plans
+            if (::homePlansContainer.isInitialized) {
+                renderHomePlanCards(plans)
+            }
+        }
+    }
+
+    private fun renderHomePlanCards(plans: List<LicensePlan>) {
+        if (!::homePlansContainer.isInitialized) return
+        homePlansContainer.removeAllViews()
+        val state = LicenseManager.currentState(this)
+
+        if (plans.isEmpty()) {
+            val emptyBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                background = bordered(cardColor, 16, strokeColor)
+            }
+            emptyBox.addView(label("Pembelian paket sedang ditutup sementara oleh admin.", 12, textSecondary, false))
+            homePlansContainer.addView(emptyBox, LinearLayout.LayoutParams(-1, -2))
+            return
+        }
+
+        val rows = plans.chunked(2)
+        rows.forEachIndexed { rowIdx, pair ->
+            val row = horizontal()
+            pair.forEachIndexed { colIdx, plan ->
+                val isCurrentActive = state.active && state.plan.equals(plan.code, ignoreCase = true)
+                val badgeCol = when (plan.code.lowercase()) {
+                    "monthly" -> accent
+                    "lifetime" -> warn
+                    else -> accentEnd
+                }
+                val tileBg = if (isCurrentActive) bordered(accentDim, 16, accentEnd) else bordered(cardColor, 16, strokeColor)
+                val tile = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(13), dp(12), dp(13), dp(12))
+                    background = ripple(tileBg, 16)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        if (isCurrentActive && plan.code.equals("lifetime", ignoreCase = true)) {
+                            toast("Paket Sekali Bayar kamu sudah aktif selamanya")
+                        } else {
+                            openWhatsAppPurchase(plan.title, "${plan.durationLabel} (${plan.priceFormatted})")
+                        }
+                    }
+                }
+
+                val topRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+                topRow.addView(label(plan.badgeText, 9, if (isCurrentActive) accentEnd else badgeCol, true).apply {
+                    letterSpacing = 0.06f
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                if (isCurrentActive) {
+                    val activePill = label("AKTIF", 9, Color.WHITE, true).apply {
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        background = rounded(accent, 8)
+                    }
+                    topRow.addView(activePill)
+                }
+                tile.addView(topRow)
+                tile.addView(space(4))
+                tile.addView(label(plan.title, 14, textPrimary, true))
+                tile.addView(space(2))
+                tile.addView(label(plan.priceFormatted, 15, if (isCurrentActive) accentEnd else textPrimary, true))
+                tile.addView(space(3))
+                tile.addView(label(plan.durationLabel, 10, textSecondary, false))
+                if (plan.description.isNotBlank()) {
+                    tile.addView(space(2))
+                    tile.addView(label(plan.description, 10, textSecondary, false).apply { maxLines = 2 })
+                }
+                tile.addView(space(8))
+                val footerTxt = if (isCurrentActive) {
+                    if (plan.code.equals("lifetime", ignoreCase = true)) "✓ Paket sedang aktif" else "✓ Sedang aktif · Perpanjang  ›"
+                } else {
+                    "Beli via WA  ›"
+                }
+                tile.addView(label(footerTxt, 11, accentEnd, true))
+
+                row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f))
+                if (colIdx == 0 && pair.size == 1) {
+                    row.addView(spaceWidth(9))
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                } else if (colIdx == 0) {
+                    row.addView(spaceWidth(9))
+                }
+            }
+            homePlansContainer.addView(row)
+            if (rowIdx < rows.lastIndex) homePlansContainer.addView(space(9))
         }
     }
 
@@ -2642,6 +2716,7 @@ p{
             (column.getChildAt(2) as TextView).setTextColor(if (active) accent else textSecondary)
         }
         if (key != "editor" && previewIsPlaying) pausePreview()
+        if (key == "home") { refreshLicenseUi(); refreshHomePlans() }
         if (key == "projects") refreshProjects()
         if (key == "export") updateExportProjectSummary()
         if (key == "editor") {

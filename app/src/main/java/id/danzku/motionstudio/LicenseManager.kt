@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -24,14 +25,119 @@ data class LicenseState(
     val lastVerifiedAt: Long
 )
 
+data class LicensePlan(
+    val code: String,
+    val title: String,
+    val durationLabel: String,
+    val badgeText: String,
+    val priceIdr: Long,
+    val priceFormatted: String,
+    val description: String
+)
+
 object LicenseManager {
     private const val PREFS_NAME = "danzku_license_prefs"
     private const val KEY_TOKEN = "license_key"
     private const val KEY_PLAN = "plan"
     private const val KEY_EXPIRES = "expires_at"
     private const val KEY_VERIFIED_AT = "verified_at"
+    private const val KEY_CACHED_PLANS = "cached_plans_json"
 
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun formatRupiah(amount: Long): String {
+        val raw = kotlin.math.max(0L, amount).toString()
+        val sb = StringBuilder()
+        var count = 0
+        for (i in raw.length - 1 downTo 0) {
+            sb.append(raw[i])
+            count++
+            if (count % 3 == 0 && i > 0) sb.append('.')
+        }
+        return "Rp " + sb.reverse().toString()
+    }
+
+    fun defaultPlans(): List<LicensePlan> = listOf(
+        LicensePlan("daily", "Harian", "Aktif 1 Hari", "DAILY", 5000L, formatRupiah(5000L), "Akses penuh ekspor selama 24 jam"),
+        LicensePlan("weekly", "Mingguan", "Aktif 7 Hari", "WEEKLY", 15000L, formatRupiah(15000L), "Cocok untuk proyek mingguan"),
+        LicensePlan("monthly", "Bulanan", "Aktif 30 Hari", "POPULER", 45000L, formatRupiah(45000L), "Pilihan hemat untuk kreator rutin"),
+        LicensePlan("lifetime", "Sekali Bayar", "Aktif Selamanya", "LIFETIME", 199000L, formatRupiah(199000L), "Bayar sekali tanpa perpanjangan")
+    )
+
+    fun getCachedPlans(context: Context): List<LicensePlan> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_CACHED_PLANS, null) ?: return defaultPlans()
+        return parsePlansArray(raw)
+    }
+
+    private fun parsePlansArray(raw: String): List<LicensePlan> {
+        return try {
+            val arr = JSONArray(raw)
+            val list = ArrayList<LicensePlan>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val code = obj.optString("code", "").trim()
+                if (code.isEmpty()) continue
+                val price = obj.optLong("price_idr", 0L)
+                val formatted = obj.optString("price_formatted", "").ifBlank { formatRupiah(price) }
+                list.add(
+                    LicensePlan(
+                        code = code,
+                        title = obj.optString("title", code),
+                        durationLabel = obj.optString("duration_label", ""),
+                        badgeText = obj.optString("badge_text", code.uppercase()),
+                        priceIdr = price,
+                        priceFormatted = formatted,
+                        description = obj.optString("description", "")
+                    )
+                )
+            }
+            list
+        } catch (_: Throwable) {
+            defaultPlans()
+        }
+    }
+
+    fun fetchPlans(
+        context: Context,
+        onResult: (Boolean, List<LicensePlan>) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        val baseUrl = BuildConfig.LICENSE_API_BASE_URL.trimEnd('/')
+        thread(name = "danzku-license-plans") {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("$baseUrl/api/license/plans")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                    val json = JSONObject(raw)
+                    if (json.optBoolean("ok", false)) {
+                        val arr = json.optJSONArray("plans") ?: JSONArray()
+                        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(KEY_CACHED_PLANS, arr.toString())
+                            .apply()
+                        val plans = parsePlansArray(arr.toString())
+                        mainHandler.post { onResult(true, plans) }
+                        return@thread
+                    }
+                }
+                val fallback = getCachedPlans(appCtx)
+                mainHandler.post { onResult(false, fallback) }
+            } catch (_: Throwable) {
+                val fallback = getCachedPlans(appCtx)
+                mainHandler.post { onResult(false, fallback) }
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
 
     fun getDeviceId(context: Context): String {
         val raw = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
@@ -86,7 +192,12 @@ object LicenseManager {
     fun isLicensed(context: Context): Boolean = currentState(context).active
 
     fun clearLicense(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .remove(KEY_TOKEN)
+            .remove(KEY_PLAN)
+            .remove(KEY_EXPIRES)
+            .remove(KEY_VERIFIED_AT)
+            .apply()
     }
 
     private fun saveState(context: Context, key: String, plan: String, expiresAt: String) {
