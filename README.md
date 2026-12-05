@@ -2,7 +2,7 @@
 
 A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays on the phone. There is no account, activation, token, cloud renderer or license server.
 
-## Version 0.10.0 (versionCode 19)
+## Version 0.10.1 (versionCode 20)
 
 ### Project settings in Editor
 - Resolution: 720p, 1080p, 2K, 4K and custom dimensions.
@@ -34,6 +34,9 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 - The Editor canvas includes a compact live HUD for the selected resolution, output dimensions and aspect ratio.
 - Full-screen preview reuses the current WebView in an immersive viewer with its own Play, Reset and timeline controls.
 - The Source HTML toolbar provides Import, Clear code (with confirmation) and Edit code actions. Clearing also resets the saved source and shows an empty preview state.
+- Full-screen preview fits the active canvas inside the available screen area and preserves the selected aspect ratio instead of stretching to device portrait dimensions.
+- HTML validation messages are shown only in the Editor page; Prompt Studio stays focused on prompt creation.
+- The default motion sample includes valid DanzKu project metadata and an explicit deterministic `renderAt(timeSeconds)` implementation driven by `danzku:frame`, without autonomous CSS keyframe animations.
 - Returning to Editor restores the current preview viewport and reapplies the active project settings at the current timeline position.
 - Preview playback and seeking use the same absolute-time `danzku:frame` event and `renderAt(timeSeconds)` contract, applying the selected playback speed once to the animation timeline.
 - Export shows a live summary of the Editor's resolution, aspect ratio, dimensions, duration, playback speed and background mode.
