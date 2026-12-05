@@ -152,6 +152,9 @@ class MainActivity : Activity() {
     private val navItems = mutableMapOf<String, LinearLayout>()
     private var activeTab = "home"
     private var currentProjectName = "Proyek Motion"
+    private var currentDraftId = ""
+    private var projectsFilter = "Semua"
+    private val projectFilterButtons = mutableMapOf<String, Button>()
     private lateinit var mainTopBar: View
     private lateinit var mainTopDivider: View
     private lateinit var mainBottomDivider: View
@@ -363,7 +366,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.10.2", 10, textSecondary, true).apply {
+        val version = label("v0.10.3", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -418,6 +421,9 @@ p{
         val splash = buildSplashOverlay()
         rootFrame.addView(splash, FrameLayout.LayoutParams(-1, -1))
         setContentView(rootFrame)
+        currentDraftId = prefs.getString("active_draft_id", "") ?: ""
+        currentProjectName = prefs.getString("active_project_name", "Proyek Motion") ?: "Proyek Motion"
+        if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
         navigateTo("home")
         refreshHomeRecent()
         refreshProjects()
@@ -745,17 +751,17 @@ p{
         activeEditorSheet?.dismiss()
         val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(165, 2, 4, 10))
+            setBackgroundColor(Color.argb(72, 2, 4, 10))
             setOnClickListener { dialog.dismiss() }
         }
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(10), dp(18), dp(22))
+            setPadding(dp(18), dp(10), dp(18), dp(20))
             background = GradientDrawable().apply {
                 setColor(cardColor)
                 cornerRadii = floatArrayOf(
-                    dp(24).toFloat(), dp(24).toFloat(),
-                    dp(24).toFloat(), dp(24).toFloat(),
+                    dp(22).toFloat(), dp(22).toFloat(),
+                    dp(22).toFloat(), dp(22).toFloat(),
                     0f, 0f, 0f, 0f
                 )
                 setStroke(dp(1), strokeColor)
@@ -763,25 +769,28 @@ p{
             isClickable = true
             isFocusable = true
         }
-        val handle = View(this).apply {
-            background = rounded(strokeColor, 4)
-        }
-        sheet.addView(handle, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+        val handle = View(this).apply { background = rounded(strokeColor, 4) }
+        sheet.addView(handle, LinearLayout.LayoutParams(dp(38), dp(4)).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(12)
+            bottomMargin = dp(10)
         })
         val header = horizontal()
+        header.addView(spaceWidth(40))
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
-        titleCol.addView(label(title, 16, textPrimary, true))
-        titleCol.addView(space(2))
-        titleCol.addView(label(subtitle, 10, textSecondary, false))
+        titleCol.addView(label(title, 15, textPrimary, true).apply { gravity = Gravity.CENTER })
+        if (subtitle.isNotBlank()) {
+            titleCol.addView(space(2))
+            titleCol.addView(label(subtitle, 10, textSecondary, false).apply { gravity = Gravity.CENTER })
+        }
         header.addView(titleCol)
-        val doneBtn = smallTextButton("Selesai")
+        val doneBtn = smallTextButton("✓")
+        doneBtn.textSize = 14f
         doneBtn.setOnClickListener { dialog.dismiss() }
-        header.addView(doneBtn)
+        header.addView(doneBtn, LinearLayout.LayoutParams(dp(40), dp(34)))
         sheet.addView(header)
         sheet.addView(space(12))
 
@@ -794,7 +803,7 @@ p{
             weight = 1f
         })
         root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
-            topMargin = dp(84)
+            topMargin = dp(240)
         })
         dialog.setContentView(root)
         dialog.window?.apply {
@@ -893,14 +902,19 @@ p{
         val startBtn = button("Mulai Edit  →", true).apply {
             textSize = 14f
             setOnClickListener {
+                if (currentDraftId.isNotBlank()) saveCurrentDraft(refreshUi = false)
                 val entered = nameInput.text.toString().trim()
-                if (entered.isNotEmpty()) currentProjectName = entered
+                currentDraftId = "draft_" + System.currentTimeMillis()
+                currentProjectName = if (entered.isNotEmpty()) entered else "Proyek Motion"
                 if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
+                if (::editor.isInitialized) editor.setText(sampleHtml)
                 selectedRatio = chosenRatio
                 setChoice("ratio", chosenRatio)
                 updateCustomRows()
                 updatePreviewViewport()
                 saveProjectSettings()
+                saveCurrentDraft(refreshUi = true)
+                refreshPreview()
                 dialog.dismiss()
                 navigateTo("editor")
             }
@@ -909,14 +923,17 @@ p{
         sheet.addView(space(8))
         val importBtn = button("Impor File .html ke Proyek", false).apply {
             setOnClickListener {
+                if (currentDraftId.isNotBlank()) saveCurrentDraft(refreshUi = false)
                 val entered = nameInput.text.toString().trim()
-                if (entered.isNotEmpty()) currentProjectName = entered
+                currentDraftId = "draft_" + System.currentTimeMillis()
+                currentProjectName = if (entered.isNotEmpty()) entered else "Proyek Motion"
                 if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
                 selectedRatio = chosenRatio
                 setChoice("ratio", chosenRatio)
                 updateCustomRows()
                 updatePreviewViewport()
                 saveProjectSettings()
+                saveCurrentDraft(refreshUi = true)
                 dialog.dismiss()
                 navigateTo("editor")
                 importHtml()
@@ -933,58 +950,62 @@ p{
         dialog.show()
     }
 
-    private fun buildEditorPage(): ScrollView {
-        val page = pageScroll()
-        val content = page.second
+    private fun buildEditorPage(): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(3, 5, 11))
+        }
 
-        // Full-Screen CapCut Editor Top Bar: [←] [Project Name + Ratio] [Penuh] [Ekspor]
+        // 1. Minimalist CapCut Top Bar (52dp)
         val editorHeader = horizontal().apply {
-            setPadding(0, dp(2), 0, dp(4))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setBackgroundColor(Color.rgb(7, 11, 20))
         }
         val backHomeBtn = smallTextButton("←")
         backHomeBtn.contentDescription = "Kembali ke Beranda"
         backHomeBtn.setOnClickListener { navigateTo("home") }
-        editorHeader.addView(backHomeBtn, LinearLayout.LayoutParams(dp(40), dp(36)))
-        editorHeader.addView(spaceWidth(8))
+        editorHeader.addView(backHomeBtn, LinearLayout.LayoutParams(dp(40), dp(34)))
+        editorHeader.addView(spaceWidth(10))
 
         val titleWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
-        editorProjectTitleLabel = label(currentProjectName, 15, textPrimary, true).apply {
+        editorProjectTitleLabel = label(currentProjectName, 14, textPrimary, true).apply {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         titleWrap.addView(editorProjectTitleLabel)
+        editorCanvasSummary = label("", 10, textSecondary, false).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        titleWrap.addView(space(1))
+        titleWrap.addView(editorCanvasSummary)
+        updateEditorCanvasSummary()
         editorHeader.addView(titleWrap)
 
         previewRatioBadge = label("16:9", 10, accentEnd, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(accentDim, 10, accentLine)
         }
         editorHeader.addView(previewRatioBadge)
-        editorHeader.addView(spaceWidth(6))
-
-        val fullscreen = smallTextButton("Penuh")
-        fullscreen.contentDescription = "Tampilkan preview layar penuh"
-        fullscreen.setOnClickListener { openFullscreenPreview() }
-        editorHeader.addView(fullscreen)
-        editorHeader.addView(spaceWidth(6))
+        editorHeader.addView(spaceWidth(8))
 
         val exportShortcut = button("Ekspor", true).apply {
             textSize = 12f
             minWidth = 0
+            minimumHeight = dp(34)
             setPadding(dp(16), 0, dp(16), 0)
             contentDescription = "Buka pengaturan ekspor"
             setOnClickListener { navigateTo("export") }
         }
-        editorHeader.addView(exportShortcut, LinearLayout.LayoutParams(-2, dp(36)))
-        content.addView(editorHeader)
-        content.addView(space(10))
+        editorHeader.addView(exportShortcut, LinearLayout.LayoutParams(-2, dp(34)))
+        root.addView(editorHeader)
+        root.addView(View(this).apply { setBackgroundColor(Color.rgb(18, 28, 48)) }, LinearLayout.LayoutParams(-1, dp(1)))
 
-        // Large CapCut Cinema Preview Stage
-        val previewCard = card()
+        // 2. Full-Height Cinema Preview Stage (fills all middle space like CapCut/InShot)
         preview = WebView(this).apply {
             setBackgroundColor(Color.rgb(6, 10, 20))
             settings.javaScriptEnabled = true
@@ -1010,16 +1031,12 @@ p{
             webViewClient = WebViewClient()
         }
         previewStage = FrameLayout(this).apply {
-            background = rounded(Color.rgb(4, 7, 15), 18)
+            setBackgroundColor(Color.rgb(2, 4, 10))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             clipToOutline = true
-            foreground = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.rgb(34, 54, 92))
-            }
         }
         previewViewport = FrameLayout(this).apply {
-            background = rounded(Color.rgb(6, 10, 20), 12)
+            background = rounded(Color.rgb(6, 10, 20), 6)
             clipToOutline = true
         }
         previewViewport.addView(preview, FrameLayout.LayoutParams(-1, -1))
@@ -1029,14 +1046,14 @@ p{
         )
         val hudReticle = object : View(this) {
             private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(135, 10, 132, 255)
+                color = Color.argb(95, 10, 132, 255)
                 strokeWidth = dp(1).toFloat()
                 style = android.graphics.Paint.Style.STROKE
             }
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                val pad = dp(10).toFloat()
-                val len = dp(14).toFloat()
+                val pad = dp(12).toFloat()
+                val len = dp(12).toFloat()
                 val w = width.toFloat()
                 val h = height.toFloat()
                 if (w <= pad * 2 || h <= pad * 2) return
@@ -1051,43 +1068,64 @@ p{
             }
         }
         previewStage.addView(hudReticle, FrameLayout.LayoutParams(-1, -1))
-        previewCard.addView(previewStage, LinearLayout.LayoutParams(-1, dp(332)))
-        editorCanvasSummary = label("", 10, accentEnd, true).apply {
-            typeface = Typeface.MONOSPACE
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = bordered(fieldColor, 10, strokeColor)
-        }
-        previewCard.addView(space(8))
-        previewCard.addView(editorCanvasSummary)
-        updateEditorCanvasSummary()
         previewStage.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 updatePreviewViewport()
             }
         }
         previewStage.post { updatePreviewViewport() }
-        previewCard.addView(space(10))
+        root.addView(previewStage, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // CapCut Transport & Timeline Track
-        val timeRow = horizontal()
-        timelineLabel = label(formatTime(0) + " / " + formatTime(getDurationSeconds() * 1000), 11, accentEnd, true).apply {
-            typeface = Typeface.MONOSPACE
-            setPadding(dp(9), dp(4), dp(9), dp(4))
-            background = bordered(fieldColor, 10, strokeColor)
+        // Validation Banner (only visible when HTML has errors)
+        val editorBannerPair = createValidationBanner()
+        editorValidationBanner = editorBannerPair.first
+        editorValidationText = editorBannerPair.second
+        root.addView(editorValidationBanner)
+
+        // 3. Sleek Transport & Timeline Scrubber Deck (like 1001058821.jpg)
+        val transportDeck = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(8, 13, 24))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
         }
-        timeRow.addView(timelineLabel)
-        timeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        val refresh = smallTextButton("Refresh")
-        refresh.contentDescription = "Muat ulang preview HTML"
-        refresh.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
-        timeRow.addView(refresh)
-        previewCard.addView(timeRow)
+        val transportRow = horizontal()
+        val resetBtn = smallTextButton("↺")
+        resetBtn.contentDescription = "Reset preview"
+        resetBtn.setOnClickListener { stopPreview() }
+        transportRow.addView(resetBtn, LinearLayout.LayoutParams(dp(38), dp(34)))
+        transportRow.addView(spaceWidth(6))
+        val refreshBtn = smallTextButton("⟳")
+        refreshBtn.contentDescription = "Muat ulang preview HTML"
+        refreshBtn.setOnClickListener { refreshPreview(); toast("Preview diperbarui") }
+        transportRow.addView(refreshBtn, LinearLayout.LayoutParams(dp(38), dp(34)))
 
+        transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        previewPlayPauseButton = button("Play", true).apply {
+            textSize = 12f
+            minWidth = 0
+            minimumHeight = dp(36)
+            setPadding(dp(24), 0, dp(24), 0)
+            setOnClickListener {
+                if (previewIsPlaying) pausePreview() else playPreview()
+            }
+        }
+        transportRow.addView(previewPlayPauseButton, LinearLayout.LayoutParams(-2, dp(36)))
+        transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+
+        val fullscreen = smallTextButton("⛶")
+        fullscreen.textSize = 14f
+        fullscreen.contentDescription = "Tampilkan preview layar penuh"
+        fullscreen.setOnClickListener { openFullscreenPreview() }
+        transportRow.addView(fullscreen, LinearLayout.LayoutParams(dp(40), dp(34)))
+        transportDeck.addView(transportRow)
+        transportDeck.addView(space(6))
+
+        val scrubRow = horizontal()
         timeline = android.widget.SeekBar(this).apply {
             max = 10_000
             progress = 0
             progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(textPrimary)
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
                     if (fromUser) {
@@ -1110,27 +1148,18 @@ p{
                 }
             })
         }
-        previewCard.addView(timeline)
-        previewCard.addView(space(4))
-        val playbackControls = horizontal()
-        previewPlayPauseButton = button("Play", true).apply {
-            setOnClickListener {
-                if (previewIsPlaying) pausePreview() else playPreview()
-            }
+        scrubRow.addView(timeline, LinearLayout.LayoutParams(0, -2, 1f))
+        scrubRow.addView(spaceWidth(8))
+        timelineLabel = label(formatTime(0) + " / " + formatTime(getDurationSeconds() * 1000), 10, textSecondary, true).apply {
+            typeface = Typeface.MONOSPACE
         }
-        val stopPreviewButton = button("Reset", false).apply {
-            setOnClickListener { stopPreview() }
-        }
-        playbackControls.addView(previewPlayPauseButton, LinearLayout.LayoutParams(0, dp(44), 1f))
-        playbackControls.addView(spaceWidth(8))
-        playbackControls.addView(stopPreviewButton, LinearLayout.LayoutParams(0, dp(44), 1f))
-        previewCard.addView(playbackControls)
-        content.addView(previewCard)
-        content.addView(space(10))
+        scrubRow.addView(timelineLabel)
+        transportDeck.addView(scrubRow)
+        root.addView(View(this).apply { setBackgroundColor(Color.rgb(18, 28, 48)) }, LinearLayout.LayoutParams(-1, dp(1)))
+        root.addView(transportDeck)
 
         // Build Bottom-Sheet Content Panels (kept alive across sheet open/close)
         val ratioSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        ratioSheetBody.addView(label("Aspect ratio kanvas", 11, textSecondary, true))
         addChoiceGroup(
             ratioSheetBody, "ratio",
             listOf("16:9", "9:16", "1:1", "4:5", "21:9", "Custom"),
@@ -1157,7 +1186,6 @@ p{
         ratioDenominator.addTextChangedListener(ratioProjectWatcher)
 
         val bgSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bgSheetBody.addView(label("Mode latar kanvas", 11, textSecondary, true))
         addChoiceGroup(
             bgSheetBody, "backgroundMode",
             listOf("Original", "Solid", "Green Screen"),
@@ -1225,7 +1253,7 @@ p{
                     refreshPreview()
                 }
             }
-            swatches.addView(swatch, LinearLayout.LayoutParams(0, dp(29), 1f).apply {
+            swatches.addView(swatch, LinearLayout.LayoutParams(0, dp(30), 1f).apply {
                 if (swatches.childCount > 0) marginStart = dp(6)
             })
         }
@@ -1324,7 +1352,7 @@ p{
             setHorizontallyScrolling(false)
         }
         editorPanel.addView(space(10))
-        editorPanel.addView(editor, LinearLayout.LayoutParams(-1, dp(220)))
+        editorPanel.addView(editor, LinearLayout.LayoutParams(-1, dp(200)))
         val editorActions = horizontal()
         val update = button("Terapkan ke preview", true)
         update.setOnClickListener {
@@ -1346,52 +1374,45 @@ p{
             editorToggle.text = if (opening) "Tutup kode" else "Edit kode"
         }
 
-        // Validation Banner stays directly visible on Editor screen
-        val editorBannerPair = createValidationBanner()
-        editorValidationBanner = editorBannerPair.first
-        editorValidationText = editorBannerPair.second
-        content.addView(editorValidationBanner)
-        content.addView(space(8))
-
-        // CapCut Bottom Tool Bar (opens slide-up iOS Bottom Sheets)
+        // 4. Clean CapCut Bottom Tool Bar (fixed at bottom, zero bulky cards)
+        root.addView(View(this).apply { setBackgroundColor(Color.rgb(18, 28, 48)) }, LinearLayout.LayoutParams(-1, dp(1)))
         val bottomToolBar = horizontal().apply {
-            setPadding(dp(8), dp(10), dp(8), dp(10))
-            background = bordered(cardColor, 20, strokeColor)
+            setPadding(dp(6), dp(8), dp(6), dp(10))
+            setBackgroundColor(Color.rgb(9, 15, 29))
             weightSum = 4f
         }
         fun addEditorTool(iconRes: Int, title: String, action: () -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(6), dp(4), dp(6))
-                background = ripple(rounded(Color.TRANSPARENT, 14), 14)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                background = ripple(rounded(Color.TRANSPARENT, 12), 12)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { action() }
             }
-            item.addView(iconBox(iconRes, 38, 18))
-            item.addView(space(6))
-            item.addView(label(title, 11, textPrimary, true).apply {
+            item.addView(iconView(iconRes, 21, textPrimary))
+            item.addView(space(5))
+            item.addView(label(title, 10, textSecondary, true).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
             })
             bottomToolBar.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        addEditorTool(R.drawable.ic_sliders, "Rasio") {
-            openEditorBottomSheet("Aspect Ratio", "Pilih rasio kanvas untuk proyek ini", ratioSheetBody)
+        addEditorTool(R.drawable.ic_sliders, "Kanvas") {
+            openEditorBottomSheet("Kanvas", "Pilih aspect ratio kanvas", ratioSheetBody)
         }
         addEditorTool(R.drawable.ic_sparkles, "Latar") {
-            openEditorBottomSheet("Latar Kanvas", "Atur mode latar & warna solid", bgSheetBody)
+            openEditorBottomSheet("Latar belakang", "Mode latar & warna solid", bgSheetBody)
         }
         addEditorTool(R.drawable.ic_gauge, "Waktu") {
-            openEditorBottomSheet("Durasi & Kecepatan", "Sesuaikan panjang & tempo animasi", timeSheetBody)
+            openEditorBottomSheet("Durasi & Kecepatan", "", timeSheetBody)
         }
         addEditorTool(R.drawable.ic_code, "Kode") {
-            openEditorBottomSheet("Source HTML", "Impor atau edit kode animasi HTML", codeSheetBody)
+            openEditorBottomSheet("Source HTML", "", codeSheetBody)
         }
-        content.addView(bottomToolBar)
-        content.addView(space(10))
-        return page.first
+        root.addView(bottomToolBar, LinearLayout.LayoutParams(-1, dp(64)))
+        return root
     }
 
     private fun buildPromptPage(): ScrollView {
@@ -2240,8 +2261,43 @@ p{
     private fun buildProjectsPage(): ScrollView {
         val page = pageScroll()
         val content = page.second
-        content.addView(pageHeader("Proyek saya", "Video hasil render tersimpan di Movies / DanzKu Motion Studio."))
-        content.addView(space(14))
+        content.addView(pageHeader("Proyek saya", "Kelola draft proyek HTML dan video hasil render."))
+        content.addView(space(12))
+
+        val filterBar = horizontal().apply {
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = bordered(fieldColor, 16, strokeColor)
+            weightSum = 3f
+        }
+        fun updateFilterPills() {
+            projectFilterButtons.forEach { (key, btn) ->
+                val active = key == projectsFilter
+                btn.setTextColor(if (active) accentOn else textSecondary)
+                btn.background = ripple(if (active) primaryFill(12) else rounded(Color.TRANSPARENT, 12), 12)
+            }
+        }
+        listOf("Semua", "Draft", "Video").forEach { key ->
+            val btn = Button(this).apply {
+                text = key
+                textSize = 12f
+                isAllCaps = false
+                setTypeface(typeface, Typeface.BOLD)
+                minWidth = 0
+                minimumHeight = dp(34)
+                stateListAnimator = null
+                setOnClickListener {
+                    projectsFilter = key
+                    updateFilterPills()
+                    refreshProjects()
+                }
+            }
+            projectFilterButtons[key] = btn
+            filterBar.addView(btn, LinearLayout.LayoutParams(0, dp(34), 1f))
+        }
+        updateFilterPills()
+        content.addView(filterBar)
+        content.addView(space(12))
+
         projectsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(projectsContainer)
         return page.first
@@ -2267,7 +2323,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.10.2")
+        infoRow(app, "Versi", "0.10.3")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2306,7 +2362,7 @@ p{
         val aspect = currentCanvasAspectRatio()
 
         val availableWidth = previewStage.width.takeIf { it > 0 } ?: dp(320)
-        val availableHeight = dp(244)
+        val availableHeight = previewStage.height.takeIf { it > 0 } ?: dp(280)
         val targetWidth: Int
         val targetHeight: Int
         if (availableWidth.toDouble() / availableHeight > aspect) {
@@ -2556,6 +2612,9 @@ p{
             toast("Render sedang berjalan")
             return
         }
+        if (activeTab == "editor" && key != "editor") {
+            saveCurrentDraft(refreshUi = true)
+        }
         activeTab = key
         val fullWorkspace = (key == "editor" || key == "export")
         if (::mainTopBar.isInitialized) mainTopBar.visibility = if (fullWorkspace) View.GONE else View.VISIBLE
@@ -2622,16 +2681,153 @@ p{
         try { org.json.JSONArray(prefs.getString("render_history", "[]") ?: "[]") }
         catch (_: Throwable) { org.json.JSONArray() }
 
+    private fun readDrafts(): org.json.JSONArray =
+        try { org.json.JSONArray(prefs.getString("project_drafts", "[]") ?: "[]") }
+        catch (_: Throwable) { org.json.JSONArray() }
+
+    private fun saveCurrentDraft(refreshUi: Boolean = true) {
+        if (!::editor.isInitialized) return
+        val htmlText = editor.text.toString()
+        if (currentDraftId.isBlank()) {
+            currentDraftId = "draft_" + System.currentTimeMillis()
+        }
+        val entry = org.json.JSONObject()
+            .put("id", currentDraftId)
+            .put("name", currentProjectName.ifBlank { "Proyek Motion" })
+            .put("html", htmlText)
+            .put("settings", projectSettings.toJson())
+            .put("updatedAt", System.currentTimeMillis())
+
+        val existing = readDrafts()
+        val updated = org.json.JSONArray()
+        updated.put(entry)
+        for (i in 0 until existing.length()) {
+            if (updated.length() >= 25) break
+            val item = existing.optJSONObject(i) ?: continue
+            if (item.optString("id") != currentDraftId) updated.put(item)
+        }
+        prefs.edit()
+            .putString("project_drafts", updated.toString())
+            .putString("active_draft_id", currentDraftId)
+            .putString("active_project_name", currentProjectName)
+            .apply()
+        if (refreshUi) {
+            refreshHomeRecent()
+            refreshProjects()
+        }
+    }
+
+    private fun openDraft(draft: org.json.JSONObject) {
+        currentDraftId = draft.optString("id", "draft_" + System.currentTimeMillis())
+        currentProjectName = draft.optString("name", "Proyek Motion")
+        if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
+        val settingsObj = draft.optJSONObject("settings")
+        if (settingsObj != null) {
+            try {
+                projectSettings = MotionProjectSettings.fromJson(settingsObj)
+                selectedResolution = projectSettings.resolution
+                selectedRatio = projectSettings.aspectRatio
+                selectedBackgroundMode = projectSettings.backgroundMode
+                selectedBackgroundColor = projectSettings.backgroundColor
+                selectedVideoSpeed = projectSettings.playbackSpeed.let { s ->
+                    listOf("0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "3×", "4×")
+                        .firstOrNull { it.replace("×", "").toDoubleOrNull() == s } ?: "Custom"
+                }
+                syncSharedProjectControls()
+                updateCustomRows()
+                updateBackgroundControls()
+                updatePreviewViewport()
+                updateExportProjectSummary()
+            } catch (_: Throwable) {}
+        }
+        if (::editor.isInitialized) {
+            editor.setText(draft.optString("html", sampleHtml))
+            refreshPreview()
+        }
+        prefs.edit()
+            .putString("active_draft_id", currentDraftId)
+            .putString("active_project_name", currentProjectName)
+            .apply()
+        navigateTo("editor")
+    }
+
+    private fun deleteDraft(draftId: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Hapus draft?")
+            .setMessage("Draft proyek HTML ini akan dihapus dari daftar.")
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Hapus") { _, _ ->
+                val existing = readDrafts()
+                val updated = org.json.JSONArray()
+                for (i in 0 until existing.length()) {
+                    val item = existing.optJSONObject(i) ?: continue
+                    if (item.optString("id") != draftId) updated.put(item)
+                }
+                prefs.edit().putString("project_drafts", updated.toString()).apply()
+                if (currentDraftId == draftId) currentDraftId = ""
+                refreshHomeRecent()
+                refreshProjects()
+            }.show()
+    }
+
+    private fun draftRow(draft: org.json.JSONObject): View {
+        val row = horizontal().apply {
+            setPadding(dp(11), dp(10), dp(10), dp(10))
+            background = ripple(bordered(cardColor, 16, strokeColor), 16)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openDraft(draft) }
+        }
+        val thumb = FrameLayout(this).apply {
+            background = bordered(accentDim, 12, accentLine)
+        }
+        thumb.addView(
+            iconView(R.drawable.ic_code, 22, accentEnd),
+            FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+        )
+        row.addView(thumb, LinearLayout.LayoutParams(dp(50), dp(50)))
+        val copy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        copy.addView(label(draft.optString("name", "Proyek Motion"), 13, textPrimary, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        copy.addView(space(3))
+        val st = draft.optJSONObject("settings")
+        val ratio = st?.optString("aspectRatio", "16:9") ?: "16:9"
+        val dur = st?.optInt("durationSeconds", 8) ?: 8
+        copy.addView(label("DRAFT · $ratio · ${dur}s", 10, accentEnd, true))
+        copy.addView(space(2))
+        copy.addView(label(
+            android.text.format.DateFormat.format("dd MMM yyyy, HH:mm", draft.optLong("updatedAt")).toString(),
+            10, textSecondary, false
+        ))
+        row.addView(copy)
+        val delBtn = dangerSmallTextButton("✕")
+        delBtn.setOnClickListener { deleteDraft(draft.optString("id")) }
+        row.addView(delBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
+        return row
+    }
+
     private fun refreshHomeRecent() {
         if (!::recentHomeContainer.isInitialized) return
         recentHomeContainer.removeAllViews()
+        val drafts = readDrafts()
         val history = readHistory()
-        if (history.length() == 0) {
-            recentHomeContainer.addView(emptyState("Belum ada video", "Hasil render kamu akan muncul di sini."))
+        if (drafts.length() == 0 && history.length() == 0) {
+            recentHomeContainer.addView(emptyState("Belum ada proyek", "Ketuk Proyek Baru untuk mulai membuat animasi."))
             return
         }
-        val item = history.optJSONObject(0) ?: return
-        recentHomeContainer.addView(historyRow(item, 56))
+        drafts.optJSONObject(0)?.let { d ->
+            recentHomeContainer.addView(draftRow(d))
+            recentHomeContainer.addView(space(8))
+        }
+        history.optJSONObject(0)?.let { item ->
+            recentHomeContainer.addView(historyRow(item, 54))
+        }
     }
 
     private fun emptyState(title: String, subtitle: String): View {
@@ -2702,34 +2898,59 @@ p{
     private fun refreshProjects() {
         if (!::projectsContainer.isInitialized) return
         projectsContainer.removeAllViews()
+        val drafts = readDrafts()
         val history = readHistory()
-        if (history.length() == 0) {
-            projectsContainer.addView(emptyState("Library masih kosong", "Render pertama kamu akan tersimpan di sini."))
-            return
-        }
-        for (i in 0 until history.length()) {
-            val item = history.optJSONObject(i) ?: continue
-            val wrap = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+        val showDrafts = projectsFilter == "Semua" || projectsFilter == "Draft"
+        val showVideos = projectsFilter == "Semua" || projectsFilter == "Video"
+
+        var totalShown = 0
+        if (showDrafts && drafts.length() > 0) {
+            if (projectsFilter == "Semua") {
+                projectsContainer.addView(label("DRAFT PROYEK", 10, textSecondary, true))
+                projectsContainer.addView(space(8))
             }
-            wrap.addView(historyRow(item, 54))
-            wrap.addView(space(8))
-            projectsContainer.addView(wrap)
+            for (i in 0 until drafts.length()) {
+                val d = drafts.optJSONObject(i) ?: continue
+                projectsContainer.addView(draftRow(d))
+                projectsContainer.addView(space(8))
+                totalShown++
+            }
         }
-        val clear = dangerSmallTextButton("Hapus riwayat proyek")
-        clear.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Hapus riwayat?")
-                .setMessage("Ini hanya menghapus daftar riwayat dari aplikasi. File video tidak dihapus.")
-                .setNegativeButton("Batal", null)
-                .setPositiveButton("Hapus") { _, _ ->
-                    prefs.edit().remove("render_history").apply()
-                    refreshProjects()
-                    refreshHomeRecent()
-                }.show()
+        if (showVideos && history.length() > 0) {
+            if (projectsFilter == "Semua") {
+                projectsContainer.addView(space(4))
+                projectsContainer.addView(label("VIDEO HASIL RENDER", 10, textSecondary, true))
+                projectsContainer.addView(space(8))
+            }
+            for (i in 0 until history.length()) {
+                val item = history.optJSONObject(i) ?: continue
+                projectsContainer.addView(historyRow(item, 54))
+                projectsContainer.addView(space(8))
+                totalShown++
+            }
+            val clear = dangerSmallTextButton("Hapus riwayat video")
+            clear.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("Hapus riwayat?")
+                    .setMessage("Ini hanya menghapus daftar riwayat dari aplikasi. File video tidak dihapus.")
+                    .setNegativeButton("Batal", null)
+                    .setPositiveButton("Hapus") { _, _ ->
+                        prefs.edit().remove("render_history").apply()
+                        refreshProjects()
+                        refreshHomeRecent()
+                    }.show()
+            }
+            projectsContainer.addView(space(4))
+            projectsContainer.addView(clear, LinearLayout.LayoutParams(-1, dp(42)))
         }
-        projectsContainer.addView(space(6))
-        projectsContainer.addView(clear, LinearLayout.LayoutParams(-1, dp(42)))
+        if (totalShown == 0) {
+            val emptyMsg = when (projectsFilter) {
+                "Draft" -> "Belum ada draft tersimpan. Ketuk + untuk membuat proyek."
+                "Video" -> "Render pertama kamu akan tersimpan di sini."
+                else -> "Buat proyek baru atau render video pertamamu."
+            }
+            projectsContainer.addView(emptyState("Pustaka masih kosong", emptyMsg))
+        }
     }
 
     private fun openHistoryItem(item: org.json.JSONObject) {
@@ -3391,6 +3612,7 @@ p{
             prefs.edit().putString("project_settings", updated.toJson().toString()).apply()
             syncSharedProjectControls()
             updateExportProjectSummary()
+            saveCurrentDraft(refreshUi = false)
             val previewPosition = positionBeforeUpdate.coerceIn(0, updated.durationSeconds * 1000)
             applyProjectSettingsToPreview(previewPosition / 1000.0)
         }
@@ -4315,7 +4537,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.2 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.3 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4334,7 +4556,7 @@ Before returning the HTML, mentally validate the scene at both 16:9 landscape an
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.10.2 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.10.3 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."

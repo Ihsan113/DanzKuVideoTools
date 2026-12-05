@@ -5,6 +5,10 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 ## UI/UX redesign
 The interface follows a green-teal dark design system (CapCut/InShot-style flow): splash, Home, Editor with grouped Canvas / Background / Time cards, Export, a full-screen render progress overlay with a result state, and Projects. Only the presentation layer changed; the render pipeline and project logic are untouched. See `UI_UX_ROADMAP.md` for scope, rules and the on-device test checklist.
 
+## Version 0.10.3 (versionCode 22) — Per-Project Drafts & CapCut Fullscreen Flow
+- **Per-Project Drafts (`Semua | Draft | Video`):** Each new project gets its own isolated Draft (`id`, `name`, `html`, `settings`, `updatedAt`) with auto-save on edit/exit, reopen from Home or Projects, and delete support.
+- **Full-Screen CapCut Editor & Bottom Sheets:** Non-scrolling flex layout with slide-up Bottom Sheets (`Kanvas`, `Latar`, `Waktu`, `Kode`) and Resolution moved cleanly to Export Settings.
+
 ## Version 0.10.2 (versionCode 21) — iOS Blue-Black UI/UX/HUD
 - **iOS Blue-Black Theme & CapCut/AE HUD Flow:** Obsidian black (`#050811`), elevated iOS dark-glass cards (`#0E1525`), electric iOS System Blue (`#0A84FF`) accents, pill-shaped buttons/navigation, blue cinema HUD reticles, and matching `RingProgressView` + `styles.xml`.
 
