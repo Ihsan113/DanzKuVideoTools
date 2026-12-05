@@ -65,6 +65,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         cpuThreads: Int = 0,
         forceSoftware: Boolean = false,
         forceHardware: Boolean = false,
+        transparent: Boolean = false,
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
     ): RenderResult {
@@ -81,12 +82,14 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
 
         onLog("Render request · " + width + "×" + height + " · " + seconds + " s · " + fps + " FPS · speed=" + playbackSpeed + "×")
         onLog("Format=" + outputFormat + " · codec=" + codec + " · bitrate=" + bitrate + " · preset=" + encodePreset)
-        if (forceSoftware) {
-            onLog("Engine=Software (forced)")
-            onProgress(0, "Software encoder dipilih · tidak mencoba hardware")
+        if (forceSoftware || transparent) {
+            onLog(if (transparent) "Engine=Software (Transparent Alpha mode)" else "Engine=Software (forced)")
+            onProgress(0, if (transparent) "Mode Transparan · menyiapkan frame PNG Alpha…" else "Software encoder dipilih · tidak mencoba hardware")
             return SoftwareFallbackRenderer(context, webView).render(
                 html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                playbackSpeed, encodePreset, cpuThreads, "Software dipilih manual", onLog, onProgress
+                playbackSpeed, encodePreset, cpuThreads,
+                if (transparent) "Background transparan (Alpha)" else "Software dipilih manual",
+                transparent, onLog, onProgress
             )
         }
 

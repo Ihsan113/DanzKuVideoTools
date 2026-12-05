@@ -160,7 +160,7 @@ class MainActivity : Activity() {
     private var selectedRenderSpeed = "Balanced"
     private var selectedCpuThreads = "Auto"
     private var selectedRenderEngine = "Auto"
-    private var selectedBackgroundMode = "Original"
+    private var selectedBackgroundMode = "Transparent"
     private var selectedBackgroundColor = "#071321"
     private var projectSettings = MotionProjectSettings()
     private var renderInProgress = false
@@ -266,7 +266,7 @@ p{
   </section>
 </main>
 <script type="application/json" id="danzku-project-settings">
-{"schema":"danzku-motion-project","version":1,"resolution":"1080p","aspectRatio":"16:9","customWidth":1920,"customHeight":1080,"customRatioNumerator":16,"customRatioDenominator":9,"durationSeconds":8,"backgroundMode":"Original","backgroundColor":"#071321","playbackSpeed":1.0}
+{"schema":"danzku-motion-project","version":1,"resolution":"1080p","aspectRatio":"16:9","customWidth":1920,"customHeight":1080,"customRatioNumerator":16,"customRatioDenominator":9,"durationSeconds":8,"backgroundMode":"Transparent","backgroundColor":"#071321","playbackSpeed":1.0}
 </script>
 <script>
 (function(){
@@ -356,7 +356,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.10.7", 10, textSecondary, true).apply {
+        val version = label("v0.10.9", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -1136,11 +1136,16 @@ p{
                 return
             }
             if (currentDraftId.isNotBlank()) saveCurrentDraft(refreshUi = false)
-            applyPreset(chosenPreset, showToast = false)
             currentDraftId = "draft_" + System.currentTimeMillis()
             currentProjectName = entered
             if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
-            if (!doImport && ::editor.isInitialized) editor.setText(sampleHtml)
+            undoStack.clear()
+            redoStack.clear()
+            updateUndoRedoButtons()
+            lastLoadedPreviewHtml = null
+            if (::editor.isInitialized) editor.setText(if (doImport) "" else sampleHtml)
+            prefs.edit().putString("html", if (doImport) "" else sampleHtml).apply()
+            applyPreset(chosenPreset, showToast = false)
             selectedRatio = chosenRatio
             setChoice("ratio", chosenRatio)
             updateCustomRows()
@@ -1483,7 +1488,7 @@ p{
 
         addChoiceGroup(
             bgSheetBody, "backgroundMode",
-            listOf("Original", "Solid", "Green Screen"),
+            listOf("Transparent", "Solid", "Green Screen"),
             selectedBackgroundMode
         ) { mode ->
             selectedBackgroundMode = mode
@@ -1503,6 +1508,7 @@ p{
             }
             syncBgSectionVisibility()
             updateBackgroundControls()
+            updatePreviewViewport()
             saveProjectSettings()
             applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
         }
@@ -2168,7 +2174,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.10.7")
+        infoRow(app, "Versi", "0.10.9")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2224,6 +2230,15 @@ p{
             Gravity.CENTER
         )
         previewViewport.requestLayout()
+        if (::previewViewport.isInitialized && ::preview.isInitialized) {
+            if (selectedBackgroundMode == "Transparent") {
+                previewViewport.background = CheckerboardDrawable(dp(10))
+                preview.setBackgroundColor(Color.TRANSPARENT)
+            } else {
+                previewViewport.background = rounded(Color.rgb(10, 12, 18), 6)
+                preview.setBackgroundColor(Color.rgb(10, 12, 18))
+            }
+        }
         if (::previewRatioBadge.isInitialized) {
             previewRatioBadge.text = if (selectedResolution == "Custom") {
                 "CUSTOM"
@@ -2524,10 +2539,8 @@ p{
 
     private fun saveCurrentDraft(refreshUi: Boolean = true) {
         if (!::editor.isInitialized) return
+        if (currentDraftId.isBlank()) return
         val htmlText = editor.text.toString()
-        if (currentDraftId.isBlank()) {
-            currentDraftId = "draft_" + System.currentTimeMillis()
-        }
         val entry = org.json.JSONObject()
             .put("id", currentDraftId)
             .put("name", currentProjectName.ifBlank { "Proyek Motion" })
@@ -2600,8 +2613,19 @@ p{
                     val item = existing.optJSONObject(i) ?: continue
                     if (item.optString("id") != draftId) updated.put(item)
                 }
-                prefs.edit().putString("project_drafts", updated.toString()).apply()
-                if (currentDraftId == draftId) currentDraftId = ""
+                val editorPrefs = prefs.edit().putString("project_drafts", updated.toString())
+                if (currentDraftId == draftId) {
+                    currentDraftId = ""
+                    currentProjectName = suggestUniqueProjectName("Proyek Motion")
+                    if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
+                    undoStack.clear()
+                    redoStack.clear()
+                    updateUndoRedoButtons()
+                    lastLoadedPreviewHtml = null
+                    if (::editor.isInitialized) editor.setText("")
+                    editorPrefs.remove("active_draft_id").remove("active_project_name").putString("html", "")
+                }
+                editorPrefs.apply()
                 refreshHomeRecent()
                 refreshProjects()
             }.show()
@@ -2902,7 +2926,11 @@ p{
         })
 
         val canvasFrame = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(10, 12, 18))
+            if (selectedBackgroundMode == "Transparent") {
+                background = CheckerboardDrawable(dp(12))
+            } else {
+                setBackgroundColor(Color.rgb(10, 12, 18))
+            }
             clipToOutline = true
         }
         originalParent.removeView(preview)
@@ -3486,6 +3514,12 @@ p{
                 body > .bg, body > .background, body > .background-layer,
                 #danzku-stage > .bg, #danzku-stage > .background, #danzku-stage > .background-layer { display:none !important; }
             """.trimIndent()
+            "Transparent" -> """
+                html, body, #danzku-stage { background: transparent !important; background-color: transparent !important; background-image: none !important; }
+                body::before, body::after, #danzku-stage::before, #danzku-stage::after { background-image: none !important; box-shadow: none !important; }
+                body > .bg, body > .background, body > .background-layer,
+                #danzku-stage > .bg, #danzku-stage > .background, #danzku-stage > .background-layer { display:none !important; }
+            """.trimIndent()
             else -> ""
         }
         val cssJson = org.json.JSONObject.quote(backgroundCss)
@@ -3529,7 +3563,7 @@ p{
 
     private fun updateBackgroundControls() {
         if (!::backgroundHexInput.isInitialized || !::backgroundColorPreview.isInitialized) return
-        val enabled = selectedBackgroundMode != "Original"
+        val enabled = selectedBackgroundMode == "Solid"
         backgroundHexInput.isEnabled = enabled
         backgroundHexInput.alpha = if (enabled) 1f else 0.55f
         backgroundColorPreview.alpha = if (enabled) 1f else 0.55f
@@ -3624,8 +3658,15 @@ p{
                     display: none !important;
                 }
             """.trimIndent()
+            "Transparent" -> """
+                html, body, #danzku-stage { background: transparent !important; background-color: transparent !important; background-image: none !important; }
+                body::before, body::after, #danzku-stage::before, #danzku-stage::after { background-image: none !important; box-shadow: none !important; }
+                body > .bg, body > .background, body > .background-layer,
+                #danzku-stage > .bg, #danzku-stage > .background, #danzku-stage > .background-layer { display:none !important; }
+            """.trimIndent()
             else -> ""
         }
+        val effectiveBgVar = if (mode == "Transparent") "transparent" else color
         val listenerTracker = """
             <script id="danzku-listener-tracker">
                 (function(){
@@ -3645,7 +3686,7 @@ p{
         val injected = """
             <style id="danzku-project-overrides">
                 :root {
-                    --danzku-project-background: $color;
+                    --danzku-project-background: $effectiveBgVar;
                     --danzku-project-duration: ${projectSettings.durationSeconds}s;
                     --danzku-project-playback-speed: ${projectSettings.playbackSpeed};
                 }
@@ -3904,12 +3945,15 @@ p{
         }
 
         val seconds = getDurationSeconds()
-        val codec = getCodec()
-        val outputFormat = selectedFormat
+        val isTransparent = selectedBackgroundMode == "Transparent"
+        val requestedCodec = getCodec()
+        val requestedFormat = selectedFormat
+        val outputFormat = if (isTransparent && requestedFormat == "MP4") "WebM" else requestedFormat
+        val codec = if (isTransparent && outputFormat == "WebM") "VP9" else requestedCodec
         val preset = getEncodePreset()
         val cpuThreads = getCpuThreads()
-        val forceSoftware = selectedRenderEngine == "Software"
-        val forceHardware = selectedRenderEngine == "Hardware"
+        val forceSoftware = if (isTransparent) true else (selectedRenderEngine == "Software")
+        val forceHardware = if (isTransparent) false else (selectedRenderEngine == "Hardware")
         if (forceHardware && (outputFormat != "MP4" || codec == "VP9")) {
             toast("Mode Hardware hanya mendukung MP4 dengan H.264 atau H.265")
             return
@@ -3947,6 +3991,7 @@ p{
                     cpuThreads = cpuThreads,
                     forceSoftware = forceSoftware,
                     forceHardware = forceHardware,
+                    transparent = isTransparent,
                     onLog = { line -> appendRenderLog(line) }
                 ) { percent, detail ->
                     runOnUiThread {
@@ -4067,9 +4112,15 @@ p{
                             toast("File HTML kosong")
                             return
                         }
-                        applyProjectSettingsFromHtml(importedHtml)
+                        if (currentDraftId.isBlank()) {
+                            currentDraftId = "draft_" + System.currentTimeMillis()
+                            currentProjectName = suggestUniqueProjectName("Proyek Impor")
+                            if (::editorProjectTitleLabel.isInitialized) editorProjectTitleLabel.text = currentProjectName
+                        }
                         editor.setText(importedHtml)
+                        applyProjectSettingsFromHtml(importedHtml)
                         refreshPreview()
+                        saveCurrentDraft(refreshUi = true)
                     }
                 } catch (t: Throwable) {
                     toast("Gagal membuka HTML: " + t.message)
@@ -4096,7 +4147,7 @@ You are a senior motion graphics designer and responsive HTML5 Canvas/SVG animat
 When the user pastes this prompt without complete project details, DO NOT generate HTML code yet.
 Instead, reply with a clean, friendly numbered form in the user's language (Indonesian if they speak Indonesian) asking them to fill in:
 1. **Topik / Konsep & Teks:** Apa tema animasi atau objek utamanya? (Sebutkan judul/subjudul jika ada teks, atau ketik "tanpa teks" untuk animasi visual murni)
-2. **Gaya Visual & Warna:** Pilih gaya (3D, 2.5D Isometrik, Flat 2D modern, atau Kinetic Typography) serta mode latar (`Original`, `Solid` + kode warna HEX, atau `Green Screen`)
+2. **Gaya Visual & Warna:** Pilih gaya (3D, 2.5D Isometrik, Flat 2D modern, atau Kinetic Typography) serta mode latar (`Transparent` tanpa latar, `Solid` + kode warna HEX, atau `Green Screen`)
 3. **Resolusi & Aspect Ratio:** Misalnya `1080p` atau `4K`, dan rasio `16:9` (horizontal), `9:16` (vertical), `1:1` (persegi), atau `4:5`
 4. **Durasi & Tempo:** Berapa detik durasi video (mis. `8 detik`, `12 detik`, `15 detik`) dan kecepatan (`1×`)?
 
@@ -4109,7 +4160,7 @@ Return ONE complete, self-contained HTML document with inline CSS and JavaScript
    Embed `<script type="application/json" id="danzku-project-settings">` matching the user's chosen resolution, aspectRatio, durationSeconds, backgroundMode, backgroundColor, and playbackSpeed with `"schema":"danzku-motion-project","version":1`.
 2. **Editable Stage & Background:**
    - Root container must have `id="danzku-stage"` using `background: var(--danzku-project-background);` and `html, body { width:100%; height:100%; margin:0; overflow:hidden; }`.
-   - Keep `body` and stage transparent when `backgroundMode` is `Original`.
+   - Keep `body` and stage transparent (with no radial glows or backdrop shadows) when `backgroundMode` is `Transparent`.
    - When `backgroundMode` is `Green Screen`, render a perfectly flat solid chroma background with NO radial glow, shadows, or gradients.
 3. **Deterministic Frame Rendering (60 FPS Export Ready):**
    - Expose synchronous `window.renderAt(timeSeconds)` that renders the exact visual state for that absolute timestamp (no `setInterval`, no random unseeded jitter, no wall-clock drift).
@@ -4215,7 +4266,7 @@ Return ONE complete, self-contained HTML document with inline CSS and JavaScript
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.7 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.10.9 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4234,7 +4285,7 @@ Return ONE complete, self-contained HTML document with inline CSS and JavaScript
         AlertDialog.Builder(this)
             .setTitle("Open-source notices")
             .setMessage(
-                "DanzKu Motion Studio 0.10.7 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "DanzKu Motion Studio 0.10.9 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                     "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                     "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                     "Teks lisensi lengkap disertakan dalam file LICENSE di repository."

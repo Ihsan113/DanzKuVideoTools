@@ -38,6 +38,7 @@ class SoftwareFallbackRenderer(
         encodePreset: String,
         cpuThreads: Int,
         fallbackReason: String?,
+        transparent: Boolean = false,
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
     ): RenderResult {
@@ -124,7 +125,7 @@ class SoftwareFallbackRenderer(
             onLog("Software render start · $width×$height · $fps FPS · $totalFrames frames")
             onLog("Fallback reason: " + (fallbackReason ?: "software selected"))
             if (!frameFolder.mkdirs()) throw IllegalStateException("Tidak bisa membuat folder frame sementara")
-            val estimatedBytes = width.toLong() * height.toLong() * totalFrames.toLong() / 7L
+            val estimatedBytes = width.toLong() * height.toLong() * totalFrames.toLong() / (if (transparent) 3L else 7L)
             val availableBytes = StatFs(context.cacheDir.absolutePath).availableBytes
             if (availableBytes < estimatedBytes + 64L * 1024L * 1024L) {
                 throw IllegalStateException(
@@ -254,14 +255,15 @@ class SoftwareFallbackRenderer(
                     jpegWriteCount++
                 }
 
-                val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ".jpg"
+                val ext = if (transparent) ".png" else ".jpg"
+                val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ext
                 val frameFile = File(frameFolder, name)
                 if (jpegExecutor != null) {
                     pendingWriteFuture = jpegExecutor.submit<Double> {
-                        writeFrameJpeg(writeBitmap, frameFile, index + 1)
+                        writeFrameImage(writeBitmap, frameFile, index + 1, transparent)
                     }
                 } else {
-                    val jpegWriteMs = writeFrameJpeg(writeBitmap, frameFile, index + 1)
+                    val jpegWriteMs = writeFrameImage(writeBitmap, frameFile, index + 1, transparent)
                     jpegWriteTotalMs += jpegWriteMs
                     jpegWriteMaxMs = maxOf(jpegWriteMaxMs, jpegWriteMs)
                     jpegWriteCount++
@@ -312,7 +314,7 @@ class SoftwareFallbackRenderer(
 
             val args = buildArguments(
                 frameFolder, output, fps, totalFrames, selectedCodec,
-                bitrate, outputFormat, encodePreset, cpuThreads
+                bitrate, outputFormat, encodePreset, cpuThreads, transparent
             )
             onLog("FFmpeg command: " + args.joinToString(" "))
             onProgress(61, "Encoding " + encoderName(selectedCodec, encodePreset, cpuThreads) + " di CPU")
@@ -361,14 +363,16 @@ class SoftwareFallbackRenderer(
         }
     }
 
-    private fun writeFrameJpeg(bitmap: Bitmap, frameFile: File, frameNumber: Int): Double {
-        val jpegStartedNs = System.nanoTime()
+    private fun writeFrameImage(bitmap: Bitmap, frameFile: File, frameNumber: Int, transparent: Boolean): Double {
+        val startedNs = System.nanoTime()
+        val format = if (transparent) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+        val quality = if (transparent) 100 else 98
         BufferedOutputStream(FileOutputStream(frameFile), 1024 * 1024).use { stream ->
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 98, stream)) {
+            if (!bitmap.compress(format, quality, stream)) {
                 throw IllegalStateException("Gagal menyimpan frame $frameNumber")
             }
         }
-        return (System.nanoTime() - jpegStartedNs) / 1_000_000.0
+        return (System.nanoTime() - startedNs) / 1_000_000.0
     }
 
     private fun buildArguments(
@@ -380,22 +384,58 @@ class SoftwareFallbackRenderer(
         bitrate: Int,
         outputFormat: String,
         preset: String,
-        cpuThreads: Int
+        cpuThreads: Int,
+        transparent: Boolean
     ): Array<String> {
         val kbps = (bitrate / 1000).coerceAtLeast(100)
         val gop = (fps * 2).coerceAtLeast(2)
+        val pattern = if (transparent) "frame_%06d.png" else "frame_%06d.jpg"
         val args = mutableListOf(
             "-hide_banner",
             "-y",
             "-loglevel", "warning",
             "-framerate", fps.toString(),
             "-start_number", "1",
-            "-i", File(frameFolder, "frame_%06d.jpg").absolutePath,
+            "-i", File(frameFolder, pattern).absolutePath,
             "-frames:v", totalFrames.toString(),
             "-fps_mode", "cfr",
             "-an",
             "-threads", cpuThreads.coerceAtLeast(0).toString()
         )
+        if (transparent) {
+            if (outputFormat == "MOV") {
+                args.addAll(
+                    listOf(
+                        "-c:v", "prores_ks",
+                        "-profile:v", "4",
+                        "-pix_fmt", "yuva444p10le",
+                        "-f", "mov",
+                        "-movflags", "+faststart"
+                    )
+                )
+            } else {
+                val cpuUsed = when (preset) {
+                    "ultrafast" -> "8"
+                    "veryfast" -> "5"
+                    else -> "2"
+                }
+                args.addAll(
+                    listOf(
+                        "-c:v", "libvpx-vp9",
+                        "-deadline", "realtime",
+                        "-cpu-used", cpuUsed,
+                        "-row-mt", "1",
+                        "-auto-alt-ref", "0",
+                        "-g", gop.toString(),
+                        "-b:v", kbps.toString() + "k",
+                        "-pix_fmt", "yuva420p",
+                        "-f", "webm"
+                    )
+                )
+            }
+            args.add(output.absolutePath)
+            return args.toTypedArray()
+        }
 
         when (codec) {
             "H.265" -> {

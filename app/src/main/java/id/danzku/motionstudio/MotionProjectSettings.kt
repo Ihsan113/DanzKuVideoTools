@@ -12,7 +12,7 @@ data class MotionProjectSettings(
     val customRatioNumerator: Int = 16,
     val customRatioDenominator: Int = 9,
     val durationSeconds: Int = 8,
-    val backgroundMode: String = "Original",
+    val backgroundMode: String = "Transparent",
     val backgroundColor: String = "#071321",
     val playbackSpeed: Double = 1.0
 ) {
@@ -35,6 +35,9 @@ data class MotionProjectSettings(
             require(json.optString("schema") == "danzku-motion-project") {
                 "Metadata bukan proyek DanzKu Motion"
             }
+            val rawBg = json.optString("backgroundMode", "Transparent").let {
+                if (it.equals("Original", ignoreCase = true)) "Transparent" else it
+            }
             return MotionProjectSettings(
                 resolution = json.optString("resolution", "1080p").takeIf {
                     it in setOf("720p", "1080p", "2K", "4K", "Custom")
@@ -47,9 +50,9 @@ data class MotionProjectSettings(
                 customRatioNumerator = json.optInt("customRatioNumerator", 16).coerceIn(1, 100),
                 customRatioDenominator = json.optInt("customRatioDenominator", 9).coerceIn(1, 100),
                 durationSeconds = json.optInt("durationSeconds", 8).coerceIn(1, 30),
-                backgroundMode = json.optString("backgroundMode", "Original").takeIf {
-                    it in setOf("Original", "Solid", "Green Screen")
-                } ?: "Original",
+                backgroundMode = rawBg.takeIf {
+                    it in setOf("Transparent", "Solid", "Green Screen")
+                } ?: "Transparent",
                 backgroundColor = json.optString("backgroundColor", "#071321").takeIf {
                     it.matches(Regex("^#[0-9A-Fa-f]{6}$"))
                 } ?: "#071321",

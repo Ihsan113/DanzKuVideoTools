@@ -5,6 +5,14 @@ A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays
 ## UI/UX redesign
 The interface follows a green-teal dark design system (CapCut/InShot-style flow): splash, Home, Editor with grouped Canvas / Background / Time cards, Export, a full-screen render progress overlay with a result state, and Projects. Only the presentation layer changed; the render pipeline and project logic are untouched. See `UI_UX_ROADMAP.md` for scope, rules and the on-device test checklist.
 
+## Version 0.10.9 (versionCode 28) — Strict Draft Isolation & Deletion Cleanup
+- **Prevented Ghost Draft Resurrection:** `saveCurrentDraft()` no longer creates a draft when `currentDraftId` is blank, and `deleteDraft()` clears active draft prefs, `editor` HTML, preview cache, and Undo/Redo stacks.
+- **Clean New Project & Import Flow:** `commitNewProject()` assigns the new `currentDraftId`, resets `editor` and Undo/Redo stacks before `applyPreset()`, and `onActivityResult()` persists imported HTML directly to the active draft.
+
+## Version 0.10.8 (versionCode 27) — Transparent Background (Alpha)
+- **Transparent Mode (`Transparent` | `Solid` | `Green Screen`):** Replaced `Original` with `Transparent` across `MotionProjectSettings`, Editor (`CheckerboardDrawable` live alpha preview), and Fullscreen Preview.
+- **Alpha Export Pipeline:** Opt-in `transparent = true` routes cleanly to `SoftwareFallbackRenderer` with PNG RGBA frames and `WebM (VP9 yuva420p -auto-alt-ref 0)` or `MOV (ProRes 4444 yuva444p10le)`, leaving non-transparent Hardware/Software renders untouched.
+
 ## Version 0.10.7 (versionCode 26) — Home Draft Pickers, Sheet Presets & Unique Project Names
 - **Home Editor & Export Draft Pickers:** Tapping `Editor` or `Ekspor` on Home opens a Bottom Sheet listing saved Drafts (or guides to New Project if none exist).
 - **Presets Moved to New Project Sheet:** Removed `Preset cepat` from Home and placed `Fast · 720p`, `Balanced · 1080p`, and `Quality · 4K` inside `showNewProjectSheet()`.
