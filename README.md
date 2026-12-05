@@ -2,6 +2,9 @@
 
 A local-first Android HTML/CSS/JavaScript-to-video studio. Video rendering stays on the phone. There is no account, activation, token, cloud renderer or license server.
 
+## UI/UX redesign
+The interface follows a green-teal dark design system (CapCut/InShot-style flow): splash, Home, Editor with grouped Canvas / Background / Time cards, Export, a full-screen render progress overlay with a result state, and Projects. Only the presentation layer changed; the render pipeline and project logic are untouched. See `UI_UX_ROADMAP.md` for scope, rules and the on-device test checklist.
+
 ## Version 0.10.1 (versionCode 20)
 
 ### Project settings in Editor
