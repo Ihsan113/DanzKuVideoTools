@@ -199,12 +199,16 @@ class SoftwareFallbackRenderer(
                                 " · switching to CPU WebView bitmap capture: " +
                                 gpuCaptureError.stackTraceToString()
                         )
-                        pendingWriteFuture?.let {
-                            val prevMs = it.get()
+                        for (s in slotFutures.indices) {
+                            val f = slotFutures[s] ?: continue
+                            val prevMs = try {
+                                f.get()
+                            } finally {
+                                slotFutures[s] = null
+                            }
                             jpegWriteTotalMs += prevMs
                             jpegWriteMaxMs = maxOf(jpegWriteMaxMs, prevMs)
                             jpegWriteCount++
-                            pendingWriteFuture = null
                         }
                         val failedCapture = gpuFrameCapture
                         gpuFrameCapture = null

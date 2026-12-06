@@ -1259,6 +1259,35 @@ p{
             toast(e.message ?: "Pengaturan ekspor tidak valid")
             return
         }
+        val transparentCount = selectedQueue.count { (it.settings?.backgroundMode ?: "Transparent") == "Transparent" }
+        if (selectedFormat == "MP4" && transparentCount > 0) {
+            val solidCount = selectedQueue.size - transparentCount
+            val msg = if (solidCount > 0) {
+                "$transparentCount dari ${selectedQueue.size} file HTML di ZIP memakai latar Transparan, sedangkan MP4 tidak mendukung transparansi (alpha).\n\nPilih format untuk file transparan (file berlatar solid tetap diekspor sebagai MP4):"
+            } else {
+                "Semua ($transparentCount) file HTML yang dipilih memakai latar Transparan, sedangkan MP4 tidak mendukung transparansi (alpha).\n\nPilih format output yang mendukung alpha:"
+            }
+            showAppDialog(
+                title = "Latar Transparan Terdeteksi",
+                message = msg,
+                positiveText = "WebM (VP9)",
+                negativeText = "Batal",
+                neutralText = "MOV (ProRes 4444)",
+                iconRes = R.drawable.ic_film,
+                onNeutral = {
+                    startBatchRenderQueue(
+                        selectedQueue, true, fps, selectedFormat, selectedRenderEngine,
+                        transparentFallbackFormat = "MOV"
+                    )
+                }
+            ) {
+                startBatchRenderQueue(
+                    selectedQueue, true, fps, selectedFormat, selectedRenderEngine,
+                    transparentFallbackFormat = "WebM"
+                )
+            }
+            return
+        }
         startBatchRenderQueue(selectedQueue, true, fps, selectedFormat, selectedRenderEngine)
     }
 
@@ -1298,7 +1327,8 @@ p{
         followPerFileMetadata: Boolean,
         fps: Int,
         requestedFormat: String,
-        engineMode: String
+        engineMode: String,
+        transparentFallbackFormat: String = "WebM"
     ) {
         if (renderInProgress || queue.isEmpty()) return
         if (::filmstripGenerator.isInitialized) filmstripGenerator.cancel()
@@ -1337,7 +1367,7 @@ p{
                     )
                     val dims = resolveSizeForSettings(cfg)
                     val isTransparent = cfg.backgroundMode == "Transparent"
-                    val outFmt = if (isTransparent && requestedFormat == "MP4") "WebM" else requestedFormat
+                    val outFmt = if (isTransparent && requestedFormat == "MP4") transparentFallbackFormat else requestedFormat
                     val codec = when {
                         isTransparent && outFmt == "MOV" -> "ProRes 4444"
                         isTransparent && outFmt == "WebM" -> "VP9"
