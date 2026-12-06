@@ -1,15 +1,18 @@
 package id.danzku.motionstudio
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 
 /**
- * CapCut-style draggable filmstrip trim range bar with left/right handles and playhead.
+ * CapCut-style draggable filmstrip trim range bar with live frame thumbnails, left/right handles, and playhead.
  */
 class TrimTimelineView(context: Context) : View(context) {
     var totalSeconds: Int = 10
@@ -39,6 +42,20 @@ class TrimTimelineView(context: Context) : View(context) {
             invalidate()
         }
 
+    var thumbnails: List<Bitmap> = emptyList()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var isTransparentMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     var onTrimChanged: ((startSec: Int, endSec: Int, activeEdge: Int) -> Unit)? = null
     var onPlayheadScrub: ((timeSec: Float) -> Unit)? = null
 
@@ -48,8 +65,12 @@ class TrimTimelineView(context: Context) : View(context) {
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(18, 22, 32) }
     private val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(34, 42, 60) }
-    private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(175, 6, 8, 12) }
-    private val selectedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(36, 45, 212, 191) }
+    private val checkerLight = Paint().apply { color = Color.rgb(42, 46, 56) }
+    private val checkerDark = Paint().apply { color = Color.rgb(26, 30, 38) }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val dividerPaint = Paint().apply { color = Color.argb(140, 8, 10, 16) }
+    private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(178, 6, 8, 12) }
+    private val selectedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(28, 45, 212, 191) }
     private val selectionBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = density * 2.5f
@@ -68,6 +89,8 @@ class TrimTimelineView(context: Context) : View(context) {
     }
     private val rect = RectF()
     private val cellRect = RectF()
+    private val srcRect = Rect()
+    private val clipPath = Path()
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredH = (density * 62f).toInt()
@@ -88,22 +111,61 @@ class TrimTimelineView(context: Context) : View(context) {
         rect.set(padX, padY, w - padX, h - padY)
         canvas.drawRoundRect(rect, radius, radius, trackPaint)
 
-        // Filmstrip cells across full track
-        val cellCount = 14
-        val gap = density * 2.5f
-        val innerPad = density * 3f
-        val cellW = ((trackW - innerPad * 2f - gap * (cellCount - 1)) / cellCount).coerceAtLeast(4f)
-        for (i in 0 until cellCount) {
-            val cx = padX + innerPad + i * (cellW + gap)
-            cellRect.set(cx, padY + innerPad, cx + cellW, h - padY - innerPad)
-            canvas.drawRoundRect(cellRect, density * 3.5f, density * 3.5f, cellPaint)
+        val validThumbs = thumbnails.filter { !it.isRecycled }
+        if (validThumbs.isNotEmpty()) {
+            clipPath.reset()
+            clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clipPath)
+
+            if (isTransparentMode) {
+                val sq = (density * 6f).coerceAtLeast(4f)
+                var row = 0
+                var y = padY
+                while (y < h - padY) {
+                    var col = 0
+                    var x = padX
+                    while (x < w - padX) {
+                        val p = if ((row + col) % 2 == 0) checkerLight else checkerDark
+                        canvas.drawRect(x, y, (x + sq).coerceAtMost(w - padX), (y + sq).coerceAtMost(h - padY), p)
+                        x += sq
+                        col++
+                    }
+                    y += sq
+                    row++
+                }
+            }
+
+            val count = validThumbs.size
+            val slotW = trackW / count.toFloat()
+            for (i in 0 until count) {
+                val bmp = validThumbs[i]
+                val left = padX + i * slotW
+                val right = if (i == count - 1) w - padX else left + slotW
+                cellRect.set(left, padY, right, h - padY)
+                drawBitmapCenterCrop(canvas, bmp, cellRect)
+                if (i > 0) {
+                    dividerPaint.strokeWidth = density * 1f
+                    canvas.drawLine(left, padY, left, h - padY, dividerPaint)
+                }
+            }
+            canvas.restore()
+        } else {
+            val cellCount = 14
+            val gap = density * 2.5f
+            val innerPad = density * 3f
+            val cellW = ((trackW - innerPad * 2f - gap * (cellCount - 1)) / cellCount).coerceAtLeast(4f)
+            for (i in 0 until cellCount) {
+                val cx = padX + innerPad + i * (cellW + gap)
+                cellRect.set(cx, padY + innerPad, cx + cellW, h - padY - innerPad)
+                canvas.drawRoundRect(cellRect, density * 3.5f, density * 3.5f, cellPaint)
+            }
         }
 
         val dur = totalSeconds.coerceAtLeast(1).toFloat()
         val startX = padX + trackW * (startSecond / dur).coerceIn(0f, 1f)
         val endX = padX + trackW * (endSecond / dur).coerceIn(0f, 1f)
 
-        // Dim regions outside [startX, endX]
         if (startX > padX) {
             cellRect.set(padX, padY, startX, h - padY)
             canvas.drawRoundRect(cellRect, radius, radius, dimPaint)
@@ -113,12 +175,10 @@ class TrimTimelineView(context: Context) : View(context) {
             canvas.drawRoundRect(cellRect, radius, radius, dimPaint)
         }
 
-        // Selected region tint + border
         rect.set(startX, padY, endX, h - padY)
         canvas.drawRect(rect, selectedFillPaint)
         canvas.drawRoundRect(rect, density * 4f, density * 4f, selectionBorderPaint)
 
-        // Left & Right draggable handles (pill bars + dot/grip)
         val handleW = density * 12f
         val handleH = (h - padY * 2f) + density * 4f
         val handleTop = padY - density * 2f
@@ -131,9 +191,28 @@ class TrimTimelineView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, handleW * 0.5f, handleW * 0.5f, handlePaint)
         canvas.drawLine(endX, h * 0.36f, endX, h * 0.64f, handleGripPaint)
 
-        // White playhead
         val headX = padX + trackW * (playheadSeconds / dur).coerceIn(0f, 1f)
         canvas.drawLine(headX, padY * 0.35f, headX, h - padY * 0.35f, playheadPaint)
+    }
+
+    private fun drawBitmapCenterCrop(canvas: Canvas, bmp: Bitmap, dst: RectF) {
+        val bw = bmp.width.toFloat()
+        val bh = bmp.height.toFloat()
+        val dw = dst.width()
+        val dh = dst.height()
+        if (bw <= 0f || bh <= 0f || dw <= 0f || dh <= 0f) return
+        val srcAspect = bw / bh
+        val dstAspect = dw / dh
+        if (srcAspect > dstAspect) {
+            val cropW = (bh * dstAspect).toInt().coerceIn(1, bmp.width)
+            val left = ((bmp.width - cropW) / 2).coerceAtLeast(0)
+            srcRect.set(left, 0, left + cropW, bmp.height)
+        } else {
+            val cropH = (bw / dstAspect).toInt().coerceIn(1, bmp.height)
+            val top = ((bmp.height - cropH) / 2).coerceAtLeast(0)
+            srcRect.set(0, top, bmp.width, top + cropH)
+        }
+        canvas.drawBitmap(bmp, srcRect, dst, bitmapPaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

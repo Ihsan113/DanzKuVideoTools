@@ -175,6 +175,7 @@ class MainActivity : Activity() {
     private var previewPanX = 0f
     private var previewPanY = 0f
     private var pendingExportHtml: String = ""
+    private lateinit var filmstripGenerator: FilmstripThumbnailGenerator
     private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
@@ -382,7 +383,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.7", 10, textSecondary, true).apply {
+        val version = label("v0.11.8", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -436,6 +437,7 @@ p{
         rootFrame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         val splash = buildSplashOverlay()
         rootFrame.addView(splash, FrameLayout.LayoutParams(-1, -1))
+        filmstripGenerator = FilmstripThumbnailGenerator(this, rootFrame)
         setContentView(rootFrame)
         currentDraftId = prefs.getString("active_draft_id", "") ?: ""
         currentProjectName = prefs.getString("active_project_name", "Proyek Motion") ?: "Proyek Motion"
@@ -837,6 +839,7 @@ p{
         }
         prefs.edit().putString("project_settings", snapshot.toJson().toString()).apply()
         saveCurrentDraft(refreshUi = false)
+        scheduleFilmstripThumbnails(250L)
     }
 
     private fun openEditorBottomSheet(title: String, subtitle: String, sheetBody: LinearLayout) {
@@ -2500,7 +2503,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.7")
+        infoRow(app, "Versi", "0.11.8")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -3788,6 +3791,9 @@ p{
                 updatePlayPauseIcons(false)
                 refreshHtmlValidationUi()
                 updateEditorCanvasSummary()
+                if (::filmstripGenerator.isInitialized) filmstripGenerator.cancel()
+                if (::timelineFilmstrip.isInitialized) timelineFilmstrip.thumbnails = emptyList()
+                if (::trimTimelineView.isInitialized) trimTimelineView.thumbnails = emptyList()
                 toast("Semua kode berhasil dihapus")
         }
     }
@@ -3864,6 +3870,7 @@ p{
     }
 
     override fun onDestroy() {
+        if (::filmstripGenerator.isInitialized) filmstripGenerator.release()
         previewHandler.removeCallbacksAndMessages(null)
         overlayHandler.removeCallbacksAndMessages(null)
         previewFullscreenDialog?.dismiss()
@@ -4109,6 +4116,7 @@ p{
             prefs.edit().putString("project_settings", updated.toJson().toString()).apply()
             syncSharedProjectControls()
             updateExportProjectSummary()
+            scheduleFilmstripThumbnails(420L)
             saveCurrentDraft(refreshUi = false)
             val previewPosition = positionBeforeUpdate.coerceIn(0, updated.durationSeconds * 1000)
             applyProjectSettingsToPreview(previewPosition / 1000.0)
@@ -4610,6 +4618,7 @@ p{
                     updateTimelinePosition(restoredPosition)
                 }
                 applyProjectSettingsToPreview(restoredPosition / 1000.0)
+                scheduleFilmstripThumbnails(150L)
                 preview.evaluateJavascript(
                     "(function(){var s=!!document.getElementById('danzku-stage');var r=typeof window.renderAt==='function';return JSON.stringify({stage:s,renderAt:r});})();"
                 ) { raw ->
@@ -4688,6 +4697,7 @@ p{
             return
         }
 
+        if (::filmstripGenerator.isInitialized) filmstripGenerator.cancel()
         resetPreviewZoom()
         val trimRange = projectSettings.effectiveTrimRange()
         val seconds = (trimRange.second - trimRange.first).coerceIn(1, 30)
@@ -4913,6 +4923,34 @@ p{
                 } catch (error: Throwable) {
                     toast("Gagal menyimpan HTML: " + (error.message ?: "unknown"))
                 }
+            }
+        }
+    }
+
+    private fun scheduleFilmstripThumbnails(delayMs: Long = 320L) {
+        if (renderInProgress || !::filmstripGenerator.isInitialized || !::editor.isInitialized) return
+        val raw = editor.text.toString()
+        val transparent = selectedBackgroundMode == "Transparent"
+        if (::timelineFilmstrip.isInitialized) timelineFilmstrip.isTransparentMode = transparent
+        if (::trimTimelineView.isInitialized) trimTimelineView.isTransparentMode = transparent
+        if (raw.isBlank()) {
+            filmstripGenerator.cancel()
+            if (::timelineFilmstrip.isInitialized) timelineFilmstrip.thumbnails = emptyList()
+            if (::trimTimelineView.isInitialized) trimTimelineView.thumbnails = emptyList()
+            return
+        }
+        val html = injectProjectSettingsIntoHtml(raw)
+        filmstripGenerator.schedule(
+            html = html,
+            aspectRatio = currentCanvasAspectRatio(),
+            durationSeconds = getDurationSeconds(),
+            transparent = transparent,
+            frameCount = 8,
+            delayMs = delayMs
+        ) { bitmaps ->
+            if (!renderInProgress) {
+                if (::timelineFilmstrip.isInitialized) timelineFilmstrip.thumbnails = bitmaps
+                if (::trimTimelineView.isInitialized) trimTimelineView.thumbnails = bitmaps
             }
         }
     }
@@ -5313,7 +5351,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.7 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.8 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -5332,7 +5370,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.7 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.8 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
