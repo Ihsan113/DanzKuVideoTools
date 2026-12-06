@@ -393,7 +393,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.15", 10, textSecondary, true).apply {
+        val version = label("v0.11.16", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -1158,6 +1158,16 @@ p{
         if (::exportResolutionCard.isInitialized) {
             exportResolutionCard.visibility = View.VISIBLE
         }
+        groupButtons["resolution"]?.firstOrNull { it.first == "Custom" }?.second?.visibility =
+            if (isBatchExportMode) View.GONE else View.VISIBLE
+        if (isBatchExportMode && selectedResolution == "Custom") {
+            selectedResolution = "1080p"
+            setChoice("resolution", "1080p")
+        }
+        updateCustomRows()
+        if (isBatchExportMode && ::customSizeRow.isInitialized) {
+            customSizeRow.visibility = View.GONE
+        }
         if (::exportBatchCard.isInitialized) {
             exportBatchCard.visibility = if (isBatchExportMode) View.VISIBLE else View.GONE
         }
@@ -1312,6 +1322,7 @@ p{
             var successCount = 0
             var failCount = 0
             var lastSavedDesc = ""
+            val verifiedHwProfiles = mutableSetOf<String>()
             try {
                 for ((idx, item) in queue.withIndex()) {
                     if (renderCancelRequested) throw RenderCancelledException()
@@ -1371,6 +1382,7 @@ p{
                             transparent = isTransparent,
                             startOffsetSeconds = trimRange.first,
                             durationSecondsOverride = trimDurSec,
+                            skipHardwarePreflight = (engineMode == "Auto" && verifiedHwProfiles.contains("${dims.first}x${dims.second}:$codec")),
                             shouldCancel = { renderCancelRequested },
                             onLog = { line -> appendRenderLog(line) }
                         ) { percent, detail ->
@@ -1379,6 +1391,9 @@ p{
                                 renderPercentLabel.text = "$percent%"
                                 status.text = "[${idx + 1}/${queue.size}] $detail"
                             }
+                        }
+                        if (result.hardwareAccelerated) {
+                            verifiedHwProfiles.add("${dims.first}x${dims.second}:$codec")
                         }
                         val baseName = item.name.substringBeforeLast('.')
                         val saved = saveVideo(result.file, result.outputFormat, customBaseName = baseName)
@@ -2635,7 +2650,18 @@ p{
             listOf("720p", "1080p", "2K", "4K", "Custom"),
             selectedResolution
         ) {
+            val prevRes = selectedResolution
             selectedResolution = it
+            if (it == "Custom" && prevRes != "Custom" && ::customWidth.isInitialized && ::customHeight.isInitialized) {
+                val autoSize = resolveSizeForSettings(projectSettings.copy(resolution = prevRes))
+                syncingProjectControls = true
+                try {
+                    customWidth.setText(autoSize.first.toString())
+                    customHeight.setText(autoSize.second.toString())
+                } finally {
+                    syncingProjectControls = false
+                }
+            }
             updateCustomRows()
             updatePreviewViewport()
             updateExportProjectSummary()
@@ -3002,7 +3028,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.15")
+        infoRow(app, "Versi", "0.11.16")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -5799,7 +5825,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.15 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.16 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -5818,7 +5844,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.15 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.16 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",

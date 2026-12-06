@@ -102,14 +102,21 @@ class SoftwareFallbackRenderer(
                 oom
             )
         }
-        // Optional ping-pong bitmap so JPEG compression + disk write runs in parallel with next capture.
-        val secondaryBitmap = try {
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        } catch (_: OutOfMemoryError) {
-            null
+        // Multi-slot bitmap pool + 2-thread executor so frame compression runs in parallel with GPU capture.
+        val bitmapPool = mutableListOf(primaryBitmap)
+        val extraSlots = if (transparent && width <= 2560 && height <= 2560) 2 else 1
+        for (slotIdx in 0 until extraSlots) {
+            try {
+                bitmapPool.add(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888))
+            } catch (_: OutOfMemoryError) {
+                break
+            }
         }
-        val bitmaps = if (secondaryBitmap != null) arrayOf(primaryBitmap, secondaryBitmap) else arrayOf(primaryBitmap)
-        val jpegExecutor = if (secondaryBitmap != null) Executors.newSingleThreadExecutor() else null
+        val bitmaps = bitmapPool.toTypedArray()
+        val jpegExecutor = if (bitmaps.size > 1) {
+            Executors.newFixedThreadPool(minOf(2, bitmaps.size))
+        } else null
+        val slotFutures = arrayOfNulls<Future<Double>?>(bitmaps.size)
 
         val frameFolder = File(
             context.cacheDir,
@@ -153,7 +160,6 @@ class SoftwareFallbackRenderer(
             var jpegWriteTotalMs = 0.0
             var jpegWriteMaxMs = 0.0
             var jpegWriteCount = 0
-            var pendingWriteFuture: Future<Double>? = null
             onLog("Frame preparation path: " + captureModeLabel)
             for (index in 0 until totalFrames) {
                 if (shouldCancel()) throw RenderCancelledException()
@@ -248,12 +254,13 @@ class SoftwareFallbackRenderer(
                     )
                 }
 
-                // Wait for any previous async write before submitting the next one on a single-slot executor.
-                if (pendingWriteFuture != null) {
+                val slot = index % bitmaps.size
+                val prevSlotFuture = slotFutures[slot]
+                if (prevSlotFuture != null) {
                     val prevJpegMs = try {
-                        pendingWriteFuture!!.get()
+                        prevSlotFuture.get()
                     } finally {
-                        pendingWriteFuture = null
+                        slotFutures[slot] = null
                     }
                     jpegWriteTotalMs += prevJpegMs
                     jpegWriteMaxMs = maxOf(jpegWriteMaxMs, prevJpegMs)
@@ -264,7 +271,7 @@ class SoftwareFallbackRenderer(
                 val name = "frame_" + String.format(Locale.US, "%06d", index + 1) + ext
                 val frameFile = File(frameFolder, name)
                 if (jpegExecutor != null) {
-                    pendingWriteFuture = jpegExecutor.submit<Double> {
+                    slotFutures[slot] = jpegExecutor.submit<Double> {
                         writeFrameImage(writeBitmap, frameFile, index + 1, transparent)
                     }
                 } else {
@@ -306,11 +313,12 @@ class SoftwareFallbackRenderer(
                 }
             }
 
-            if (pendingWriteFuture != null) {
+            for (s in slotFutures.indices) {
+                val f = slotFutures[s] ?: continue
                 val lastJpegMs = try {
-                    pendingWriteFuture!!.get()
+                    f.get()
                 } finally {
-                    pendingWriteFuture = null
+                    slotFutures[s] = null
                 }
                 jpegWriteTotalMs += lastJpegMs
                 jpegWriteMaxMs = maxOf(jpegWriteMaxMs, lastJpegMs)
@@ -351,7 +359,17 @@ class SoftwareFallbackRenderer(
                 jpegExecutor?.shutdownNow()
                 jpegExecutor?.awaitTermination(5, TimeUnit.SECONDS)
             } catch (_: Throwable) { }
-            frameFolder.deleteRecursively()
+            if (frameFolder.exists()) {
+                val trashFolder = File(context.cacheDir, "danzku-trash-" + System.nanoTime())
+                if (frameFolder.renameTo(trashFolder)) {
+                    Thread({ trashFolder.deleteRecursively() }, "danzku-frame-cleanup").apply {
+                        isDaemon = true
+                        start()
+                    }
+                } else {
+                    frameFolder.deleteRecursively()
+                }
+            }
             bitmaps.forEach { bmp ->
                 try { bmp.recycle() } catch (_: Throwable) { }
             }
@@ -372,7 +390,7 @@ class SoftwareFallbackRenderer(
     private fun writeFrameImage(bitmap: Bitmap, frameFile: File, frameNumber: Int, transparent: Boolean): Double {
         val startedNs = System.nanoTime()
         val format = if (transparent) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-        val quality = if (transparent) 100 else 98
+        val quality = if (transparent) 100 else 92
         BufferedOutputStream(FileOutputStream(frameFile), 1024 * 1024).use { stream ->
             if (!bitmap.compress(format, quality, stream)) {
                 throw IllegalStateException("Gagal menyimpan frame $frameNumber")

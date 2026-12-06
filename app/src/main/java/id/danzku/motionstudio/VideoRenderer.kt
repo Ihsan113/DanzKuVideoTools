@@ -70,6 +70,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         transparent: Boolean = false,
         startOffsetSeconds: Double = 0.0,
         durationSecondsOverride: Double? = null,
+        skipHardwarePreflight: Boolean = false,
         shouldCancel: () -> Boolean = { false },
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
@@ -125,6 +126,10 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         }
 
         if (outputFormat == "MP4" && codec != "VP9") {
+            if (skipHardwarePreflight) {
+                onLog("Engine=Auto · cached hardware profile, skipping probe")
+                onProgress(0, "Hardware siap · mulai render utama")
+            } else {
             onLog("Engine=Auto · starting MediaCodec Surface preflight")
             onProgress(0, "Preflight hardware · menguji pipeline Surface dan finalisasi MP4")
             val probeFrames = minOf(2, (seconds * fps).coerceAtLeast(1))
@@ -159,6 +164,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             probe.file.delete()
             if (shouldCancel()) throw RenderCancelledException()
             onProgress(0, "Preflight berhasil · render utama dikunci ke hardware")
+            }
             return try {
                 renderHardware(
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
