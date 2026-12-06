@@ -5032,12 +5032,16 @@ p{
             """(<script\b[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>)(.*?)(</script>)""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
-        return if (regex.containsMatchIn(rawHtml)) {
-            regex.replaceFirst(rawHtml) { m -> "${m.groupValues[1]}\n$jsonStr\n${m.groupValues[3]}" }
+        val match = regex.find(rawHtml)
+        return if (match != null) {
+            rawHtml.substring(0, match.range.first) +
+                "${match.groupValues[1]}\n$jsonStr\n${match.groupValues[3]}" +
+                rawHtml.substring(match.range.last + 1)
         } else {
             val block = "<script type=\"application/json\" id=\"danzku-project-settings\">\n$jsonStr\n</script>"
-            if (rawHtml.contains("</head>", ignoreCase = true)) {
-                rawHtml.replaceFirst(Regex("</head>", RegexOption.IGNORE_CASE), "$block\n</head>")
+            val headClose = Regex("</head>", RegexOption.IGNORE_CASE).find(rawHtml)
+            if (headClose != null) {
+                rawHtml.substring(0, headClose.range.first) + "$block\n" + rawHtml.substring(headClose.range.first)
             } else {
                 "$block\n$rawHtml"
             }
