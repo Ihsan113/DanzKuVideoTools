@@ -126,7 +126,7 @@ class MainActivity : Activity() {
         override fun run() {
             if (!previewIsPlaying || !::timeline.isInitialized) return
             val trimRange = projectSettings.effectiveTrimRange()
-            val trimEndMs = trimRange.second * 1000
+            val trimEndMs = kotlin.math.round(trimRange.second * 1000.0).toInt()
             val elapsed = (SystemClock.elapsedRealtime() - previewStartRealtimeMs).toInt()
             val position = (previewStartPositionMs + elapsed).coerceAtMost(trimEndMs)
             updateTimelinePosition(position)
@@ -166,8 +166,8 @@ class MainActivity : Activity() {
     private lateinit var trimCurrentTimeLabel: TextView
     private lateinit var trimTotalLabel: TextView
     private lateinit var trimSelectionBadge: TextView
-    private var trimStartSecState: Int = 0
-    private var trimEndSecState: Int = 0
+    private var trimStartSecState: Double = 0.0
+    private var trimEndSecState: Double = 0.0
     private lateinit var savedSwatchesRow: LinearLayout
     private lateinit var previewZoomButton: TextView
     private lateinit var previewGuideButton: TextView
@@ -383,7 +383,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.8", 10, textSecondary, true).apply {
+        val version = label("v0.11.9", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -1865,14 +1865,14 @@ p{
 
         trimTimelineView = TrimTimelineView(this).apply {
             totalSeconds = projectSettings.durationSeconds
-            startSecond = initRange.first
-            endSecond = initRange.second
+            startSecond = initRange.first.toFloat()
+            endSecond = initRange.second.toFloat()
             playheadSeconds = currentPreviewPositionMs() / 1000f
             onTrimChanged = { s, e, edge ->
-                trimStartSecState = s
-                trimEndSecState = e
-                val targetSec = if (edge < 0) s else e
-                pausePreviewAt(targetSec * 1000)
+                trimStartSecState = kotlin.math.round(s * 10.0) / 10.0
+                trimEndSecState = kotlin.math.round(e * 10.0) / 10.0
+                val targetMs = kotlin.math.round((if (edge < 0) s else e) * 1000.0).toInt()
+                pausePreviewAt(targetMs)
                 saveProjectSettings()
             }
             onPlayheadScrub = { sec ->
@@ -1884,7 +1884,7 @@ p{
 
         val trimFooterRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
         trimSelectionBadge = label(
-            "HASIL SELEKSI · ${initRange.first}s – ${initRange.second}s",
+            String.format(java.util.Locale.US, "HASIL SELEKSI · %.1fs – %.1fs", initRange.first, initRange.second),
             10, textPrimary, true
         ).apply {
             setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -1895,11 +1895,11 @@ p{
         val trimResetBtn = compactPillButton("↺ Reset").apply {
             setOnClickListener {
                 val dur = getDurationSeconds()
-                trimStartSecState = 0
-                trimEndSecState = dur
+                trimStartSecState = 0.0
+                trimEndSecState = dur.toDouble()
                 trimTimelineView.totalSeconds = dur
-                trimTimelineView.startSecond = 0
-                trimTimelineView.endSecond = dur
+                trimTimelineView.startSecond = 0f
+                trimTimelineView.endSecond = dur.toFloat()
                 pausePreviewAt(0)
                 saveProjectSettings()
             }
@@ -2358,8 +2358,8 @@ p{
         val speedLabel = try { "${getPlaybackSpeed()}×" } catch (_: Throwable) { "${projectSettings.playbackSpeed}×" }
         val trimRange = projectSettings.effectiveTrimRange()
         val dur = getDurationSeconds()
-        val durText = if (trimRange.first > 0 || trimRange.second < dur) {
-            "${trimRange.second - trimRange.first}s (${trimRange.first}–${trimRange.second}s)"
+        val durText = if (trimRange.first > 0.0 || trimRange.second < dur.toDouble()) {
+            String.format(java.util.Locale.US, "%.1fs (%.1f–%.1fs)", trimRange.second - trimRange.first, trimRange.first, trimRange.second)
         } else "$dur detik"
         exportProjectSummary.text =
             "$selectedResolution ($ratioLabel) · $sizeText · $durText · $speedLabel · $selectedBackgroundMode"
@@ -2503,7 +2503,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.8")
+        infoRow(app, "Versi", "0.11.9")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -3496,8 +3496,8 @@ p{
     private fun playPreview() {
         if (!::preview.isInitialized || !::timeline.isInitialized) return
         val trimRange = projectSettings.effectiveTrimRange()
-        val trimStartMs = trimRange.first * 1000
-        val trimEndMs = trimRange.second * 1000
+        val trimStartMs = kotlin.math.round(trimRange.first * 1000.0).toInt()
+        val trimEndMs = kotlin.math.round(trimRange.second * 1000.0).toInt()
         val durationMs = getDurationSeconds() * 1000
         var positionMs = durationMs * timeline.progress / timeline.max.coerceAtLeast(1)
         if (positionMs < trimStartMs || positionMs >= trimEndMs) positionMs = trimStartMs
@@ -4098,11 +4098,11 @@ p{
             backgroundMode = selectedBackgroundMode,
             backgroundColor = safeColor,
             playbackSpeed = safeSpeed,
-            trimStartSeconds = trimStartSecState.coerceIn(0, durationSeek.progress.coerceAtLeast(0)),
+            trimStartSeconds = kotlin.math.round(trimStartSecState * 10.0) / 10.0,
             trimEndSeconds = run {
-                val dur = (durationSeek.progress + 1).coerceIn(1, 30)
-                val endVal = trimEndSecState.coerceIn(1, dur)
-                if (endVal >= dur) 0 else endVal
+                val dur = (durationSeek.progress + 1).coerceIn(1, 30).toDouble()
+                val endVal = (kotlin.math.round(trimEndSecState * 10.0) / 10.0).coerceIn(0.5, dur)
+                if (endVal >= dur - 0.05) 0.0 else endVal
             }
         )
         selectedBackgroundColor = safeColor
@@ -4170,22 +4170,22 @@ p{
             trimStartSecState = trimRange.first
             trimEndSecState = trimRange.second
             if (::timelineFilmstrip.isInitialized) {
-                timelineFilmstrip.trimStartFraction = trimRange.first.toFloat() / seconds.coerceAtLeast(1)
-                timelineFilmstrip.trimEndFraction = trimRange.second.toFloat() / seconds.coerceAtLeast(1)
+                timelineFilmstrip.trimStartFraction = (trimRange.first / seconds.coerceAtLeast(1)).toFloat()
+                timelineFilmstrip.trimEndFraction = (trimRange.second / seconds.coerceAtLeast(1)).toFloat()
             }
             if (::trimTimelineView.isInitialized) {
                 trimTimelineView.totalSeconds = seconds
-                trimTimelineView.startSecond = trimRange.first
-                trimTimelineView.endSecond = trimRange.second
+                trimTimelineView.startSecond = trimRange.first.toFloat()
+                trimTimelineView.endSecond = trimRange.second.toFloat()
             }
             if (::trimTotalLabel.isInitialized) {
                 trimTotalLabel.text = "Total ${formatSecTenths(trimRange.second - trimRange.first)}"
             }
             if (::trimSelectionBadge.isInitialized) {
-                trimSelectionBadge.text = if (trimRange.first > 0 || trimRange.second < seconds) {
-                    "HASIL SELEKSI · ${trimRange.first}s – ${trimRange.second}s"
+                trimSelectionBadge.text = if (trimRange.first > 0.0 || trimRange.second < seconds.toDouble()) {
+                    String.format(java.util.Locale.US, "HASIL SELEKSI · %.1fs – %.1fs", trimRange.first, trimRange.second)
                 } else {
-                    "PENUH · 0s – ${seconds}s"
+                    "PENUH · 0.0s – ${seconds}.0s"
                 }
             }
 
@@ -4700,8 +4700,9 @@ p{
         if (::filmstripGenerator.isInitialized) filmstripGenerator.cancel()
         resetPreviewZoom()
         val trimRange = projectSettings.effectiveTrimRange()
-        val seconds = (trimRange.second - trimRange.first).coerceIn(1, 30)
-        val startOffsetSec = trimRange.first.toDouble()
+        val trimDurationSec = (trimRange.second - trimRange.first).coerceIn(0.5, 30.0)
+        val seconds = kotlin.math.ceil(trimDurationSec).toInt().coerceIn(1, 30)
+        val startOffsetSec = trimRange.first
         val isTransparent = selectedBackgroundMode == "Transparent"
         val requestedCodec = getCodec()
         val requestedFormat = selectedFormat
@@ -4751,6 +4752,7 @@ p{
                     forceHardware = forceHardware,
                     transparent = isTransparent,
                     startOffsetSeconds = startOffsetSec,
+                    durationSecondsOverride = trimDurationSec,
                     shouldCancel = { renderCancelRequested },
                     onLog = { line -> appendRenderLog(line) }
                 ) { percent, detail ->
@@ -5351,7 +5353,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.8 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.9 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -5370,7 +5372,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.8 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.9 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",

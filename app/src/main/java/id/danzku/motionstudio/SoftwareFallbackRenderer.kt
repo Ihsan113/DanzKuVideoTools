@@ -42,11 +42,13 @@ class SoftwareFallbackRenderer(
         onProgress: (Int, String) -> Unit,
         transparent: Boolean = false,
         startOffsetSeconds: Double = 0.0,
+        durationSecondsOverride: Double? = null,
         shouldCancel: () -> Boolean = { false }
     ): RenderResult {
-        require(seconds in 1..30) { "Durasi harus 1–30 detik" }
+        val effectiveSeconds = (durationSecondsOverride ?: seconds.toDouble()).coerceIn(0.5, 30.0)
+        require(effectiveSeconds in 0.5..30.0) { "Durasi harus 0,5–30 detik" }
         val selectedCodec = if (outputFormat == "WebM") "VP9" else codec
-        val totalFrames = seconds * fps
+        val totalFrames = kotlin.math.round(effectiveSeconds * fps).toInt().coerceAtLeast(1)
         var gpuFrameCapture: WebViewImageReaderCapture? = null
         var cpuFrameCapture: WebViewFrameCapture? = null
         var oldSize: Pair<Int, Int>? = null

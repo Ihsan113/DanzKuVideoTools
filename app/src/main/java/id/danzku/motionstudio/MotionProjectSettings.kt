@@ -1,5 +1,7 @@
 package id.danzku.motionstudio
 
+import kotlin.math.roundToInt
+
 /**
  * Shared design-time settings for one motion project.
  * Export settings (codec, fps, bitrate and encoder preset) remain separate.
@@ -15,14 +17,15 @@ data class MotionProjectSettings(
     val backgroundMode: String = "Transparent",
     val backgroundColor: String = "#071321",
     val playbackSpeed: Double = 1.0,
-    val trimStartSeconds: Int = 0,
-    val trimEndSeconds: Int = 0
+    val trimStartSeconds: Double = 0.0,
+    val trimEndSeconds: Double = 0.0
 ) {
-    fun effectiveTrimRange(): Pair<Int, Int> {
-        val dur = durationSeconds.coerceIn(1, 30)
-        val start = trimStartSeconds.coerceIn(0, (dur - 1).coerceAtLeast(0))
-        val rawEnd = if (trimEndSeconds <= 0 || trimEndSeconds > dur) dur else trimEndSeconds
-        val end = rawEnd.coerceIn((start + 1).coerceAtMost(dur), dur)
+    fun effectiveTrimRange(): Pair<Double, Double> {
+        val dur = durationSeconds.coerceIn(1, 30).toDouble()
+        val minSpan = minOf(0.5, dur)
+        val start = roundTenth(trimStartSeconds).coerceIn(0.0, (dur - minSpan).coerceAtLeast(0.0))
+        val rawEnd = if (trimEndSeconds <= 0.0 || trimEndSeconds > dur) dur else roundTenth(trimEndSeconds)
+        val end = rawEnd.coerceIn((start + minSpan).coerceAtMost(dur), dur)
         return start to end
     }
 
@@ -43,6 +46,11 @@ data class MotionProjectSettings(
         .put("trimEndSeconds", trimEndSeconds)
 
     companion object {
+        private fun roundTenth(value: Double): Double {
+            if (!value.isFinite()) return 0.0
+            return (value * 10.0).roundToInt() / 10.0
+        }
+
         fun fromJson(json: org.json.JSONObject): MotionProjectSettings {
             require(json.optString("schema") == "danzku-motion-project") {
                 "Metadata bukan proyek DanzKu Motion"
@@ -51,9 +59,11 @@ data class MotionProjectSettings(
                 if (it.equals("Original", ignoreCase = true)) "Transparent" else it
             }
             val dur = json.optInt("durationSeconds", 8).coerceIn(1, 30)
-            val tStart = json.optInt("trimStartSeconds", 0).coerceIn(0, (dur - 1).coerceAtLeast(0))
-            val tEndRaw = json.optInt("trimEndSeconds", 0)
-            val tEnd = if (tEndRaw <= 0) 0 else tEndRaw.coerceIn((tStart + 1).coerceAtMost(dur), dur)
+            val durD = dur.toDouble()
+            val minSpan = minOf(0.5, durD)
+            val tStart = roundTenth(json.optDouble("trimStartSeconds", 0.0)).coerceIn(0.0, (durD - minSpan).coerceAtLeast(0.0))
+            val tEndRaw = json.optDouble("trimEndSeconds", 0.0)
+            val tEnd = if (tEndRaw <= 0.0 || tEndRaw >= durD) 0.0 else roundTenth(tEndRaw).coerceIn((tStart + minSpan).coerceAtMost(durD), durD)
             return MotionProjectSettings(
                 resolution = json.optString("resolution", "1080p").takeIf {
                     it in setOf("720p", "1080p", "2K", "4K", "Custom")

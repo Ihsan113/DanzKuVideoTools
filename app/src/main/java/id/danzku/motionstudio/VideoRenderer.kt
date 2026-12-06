@@ -69,6 +69,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         forceHardware: Boolean = false,
         transparent: Boolean = false,
         startOffsetSeconds: Double = 0.0,
+        durationSecondsOverride: Double? = null,
         shouldCancel: () -> Boolean = { false },
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
@@ -93,7 +94,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 html, width, height, seconds, fps, codec, bitrate, outputFormat,
                 playbackSpeed, encodePreset, cpuThreads,
                 if (transparent) "Background transparan (Alpha)" else "Software dipilih manual",
-                onLog, onProgress, transparent = transparent, startOffsetSeconds = startOffsetSeconds, shouldCancel = shouldCancel
+                onLog, onProgress, transparent = transparent, startOffsetSeconds = startOffsetSeconds, durationSecondsOverride = durationSecondsOverride, shouldCancel = shouldCancel
             )
         }
 
@@ -111,6 +112,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     frameLimit = null,
                     requireHardwareEncoder = true,
                     startOffsetSeconds = startOffsetSeconds,
+                    durationSecondsOverride = durationSecondsOverride,
                     shouldCancel = shouldCancel
                 )
             } catch (cancelled: RenderCancelledException) {
@@ -134,6 +136,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     frameLimit = probeFrames,
                     requireHardwareEncoder = true,
                     startOffsetSeconds = startOffsetSeconds,
+                    durationSecondsOverride = durationSecondsOverride,
                     shouldCancel = shouldCancel
                 )
             } catch (cancelled: RenderCancelledException) {
@@ -148,7 +151,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 )
                 return SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, shouldCancel = shouldCancel
+                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, durationSecondsOverride = durationSecondsOverride, shouldCancel = shouldCancel
                 )
             }
 
@@ -164,6 +167,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     frameLimit = null,
                     requireHardwareEncoder = true,
                     startOffsetSeconds = startOffsetSeconds,
+                    durationSecondsOverride = durationSecondsOverride,
                     shouldCancel = shouldCancel
                 )
             } catch (cancelled: RenderCancelledException) {
@@ -176,7 +180,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 onProgress(0, "Hardware gagal · mengulang ekspor dari awal dengan Software")
                 SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, shouldCancel = shouldCancel
+                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, durationSecondsOverride = durationSecondsOverride, shouldCancel = shouldCancel
                 )
             }
         }
@@ -184,7 +188,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         onLog("Selected pipeline requires software encoder for " + outputFormat + " / " + codec)
         return SoftwareFallbackRenderer(context, webView).render(
             html, width, height, seconds, fps, codec, bitrate, outputFormat,
-            playbackSpeed, encodePreset, cpuThreads, null, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, shouldCancel = shouldCancel
+            playbackSpeed, encodePreset, cpuThreads, null, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, durationSecondsOverride = durationSecondsOverride, shouldCancel = shouldCancel
         )
     }
 
@@ -196,10 +200,12 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         frameLimit: Int? = null,
         requireHardwareEncoder: Boolean = false,
         startOffsetSeconds: Double = 0.0,
+        durationSecondsOverride: Double? = null,
         shouldCancel: () -> Boolean = { false }
     ): RenderResult {
         require(width >= 320 && height >= 320 && width % 2 == 0 && height % 2 == 0) { "Dimensi harus minimal 320 px dan genap" }
-        require(seconds in 1..30) { "Durasi lokal harus 1–30 detik" }
+        val effectiveSeconds = (durationSecondsOverride ?: seconds.toDouble()).coerceIn(0.5, 30.0)
+        require(effectiveSeconds in 0.5..30.0) { "Durasi lokal harus 0,5–30 detik" }
         require(fps in 1..60) { "FPS harus antara 1 dan 60" }
         require(bitrate in 500_000..100_000_000) { "Bitrate harus antara 0,5–100 Mbps" }
         require(mime == MediaFormat.MIMETYPE_VIDEO_AVC || mime == MediaFormat.MIMETYPE_VIDEO_HEVC) { "Codec belum didukung" }
@@ -251,7 +257,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             )
             onLog("WebView export capture=GPU SurfaceTexture · no 4K Bitmap readback/upload · texture reuse enabled")
 
-            val requestedFrames = seconds * fps
+            val requestedFrames = kotlin.math.round(effectiveSeconds * fps).toInt().coerceAtLeast(1)
             val totalFrames = frameLimit?.coerceIn(1, requestedFrames) ?: requestedFrames
             val info = MediaCodec.BufferInfo()
             var captureTotalMs = 0.0

@@ -10,29 +10,36 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.roundToInt
 
 /**
- * CapCut-style draggable filmstrip trim range bar with live frame thumbnails, left/right handles, and playhead.
+ * CapCut-style draggable filmstrip trim range bar with 0.1s precision, live frame thumbnails, left/right handles, and playhead.
  */
 class TrimTimelineView(context: Context) : View(context) {
     var totalSeconds: Int = 10
         set(value) {
             field = value.coerceIn(1, 30)
-            startSecond = startSecond.coerceIn(0, (field - 1).coerceAtLeast(0))
-            endSecond = endSecond.coerceIn((startSecond + 1).coerceAtMost(field), field)
+            val dur = field.toFloat()
+            val minSpan = minOf(0.5f, dur)
+            startSecond = startSecond.coerceIn(0f, (dur - minSpan).coerceAtLeast(0f))
+            endSecond = endSecond.coerceIn((startSecond + minSpan).coerceAtMost(dur), dur)
             invalidate()
         }
 
-    var startSecond: Int = 0
+    var startSecond: Float = 0f
         set(value) {
-            field = value.coerceIn(0, (totalSeconds - 1).coerceAtLeast(0))
-            if (endSecond <= field) endSecond = (field + 1).coerceAtMost(totalSeconds)
+            val dur = totalSeconds.toFloat()
+            val minSpan = minOf(0.5f, dur)
+            field = snapTenth(value).coerceIn(0f, (dur - minSpan).coerceAtLeast(0f))
+            if (endSecond < field + minSpan) endSecond = (field + minSpan).coerceAtMost(dur)
             invalidate()
         }
 
-    var endSecond: Int = 10
+    var endSecond: Float = 10f
         set(value) {
-            field = value.coerceIn((startSecond + 1).coerceAtMost(totalSeconds), totalSeconds)
+            val dur = totalSeconds.toFloat()
+            val minSpan = minOf(0.5f, dur)
+            field = snapTenth(value).coerceIn((startSecond + minSpan).coerceAtMost(dur), dur)
             invalidate()
         }
 
@@ -56,7 +63,7 @@ class TrimTimelineView(context: Context) : View(context) {
             }
         }
 
-    var onTrimChanged: ((startSec: Int, endSec: Int, activeEdge: Int) -> Unit)? = null
+    var onTrimChanged: ((startSec: Float, endSec: Float, activeEdge: Int) -> Unit)? = null
     var onPlayheadScrub: ((timeSec: Float) -> Unit)? = null
 
     private enum class DragTarget { NONE, START_HANDLE, END_HANDLE, PLAYHEAD }
@@ -91,6 +98,8 @@ class TrimTimelineView(context: Context) : View(context) {
     private val cellRect = RectF()
     private val srcRect = Rect()
     private val clipPath = Path()
+
+    private fun snapTenth(v: Float): Float = (v * 10f).roundToInt() / 10f
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredH = (density * 62f).toInt()
@@ -251,28 +260,29 @@ class TrimTimelineView(context: Context) : View(context) {
     }
 
     private fun handleMove(rawX: Float, padX: Float, trackW: Float) {
+        val dur = totalSeconds.toFloat()
+        val minSpan = minOf(0.5f, dur)
         val frac = ((rawX - padX) / trackW).coerceIn(0f, 1f)
-        val secFloat = frac * totalSeconds
-        val secInt = kotlin.math.round(secFloat).toInt()
+        val secFloat = snapTenth(frac * dur)
         when (dragTarget) {
             DragTarget.START_HANDLE -> {
-                val nextStart = secInt.coerceIn(0, (endSecond - 1).coerceAtLeast(0))
-                if (nextStart != startSecond) {
+                val nextStart = secFloat.coerceIn(0f, (endSecond - minSpan).coerceAtLeast(0f))
+                if (kotlin.math.abs(nextStart - startSecond) >= 0.05f) {
                     startSecond = nextStart
-                    playheadSeconds = nextStart.toFloat()
+                    playheadSeconds = nextStart
                     onTrimChanged?.invoke(startSecond, endSecond, -1)
                 }
             }
             DragTarget.END_HANDLE -> {
-                val nextEnd = secInt.coerceIn((startSecond + 1).coerceAtMost(totalSeconds), totalSeconds)
-                if (nextEnd != endSecond) {
+                val nextEnd = secFloat.coerceIn((startSecond + minSpan).coerceAtMost(dur), dur)
+                if (kotlin.math.abs(nextEnd - endSecond) >= 0.05f) {
                     endSecond = nextEnd
-                    playheadSeconds = nextEnd.toFloat()
+                    playheadSeconds = nextEnd
                     onTrimChanged?.invoke(startSecond, endSecond, 1)
                 }
             }
             DragTarget.PLAYHEAD -> {
-                playheadSeconds = secFloat.coerceIn(startSecond.toFloat(), endSecond.toFloat())
+                playheadSeconds = secFloat.coerceIn(startSecond, endSecond)
                 onPlayheadScrub?.invoke(playheadSeconds)
             }
             DragTarget.NONE -> Unit
