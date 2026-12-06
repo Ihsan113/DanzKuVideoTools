@@ -1368,9 +1368,9 @@ p{
     ) {
         val activeCodec = getCodec()
         val subtitle = when (selectedFormat) {
-            "MOV" -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. File Transparan otomatis memakai MOV (ProRes 4444 Alpha), sedangkan file Solid memakai MOV ($activeCodec)."
-            "WebM" -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. Semua file dapat diekspor ke WebM (VP9), atau pisahkan file Solid ke MP4."
-            else -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. MP4 tidak mendukung alpha, sehingga hanya file Solid yang diekspor ke MP4."
+            "MOV" -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. File Solid memakai MOV ($activeCodec), sedangkan file Transparan otomatis memakai MOV (ProRes 4444 Alpha)."
+            "WebM" -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. Semua file dapat diekspor ke WebM (VP9), atau alihkan file Transparan ke MOV (ProRes 4444 Alpha)."
+            else -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. File Solid memakai MP4 ($activeCodec), sedangkan file Transparan perlu format alpha:"
         }
 
         val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
@@ -1501,28 +1501,28 @@ p{
                 )
                 sheet.addView(space(10))
                 addFormatOptionCard(
-                    title = "Solid MP4 · Transparan WebM",
-                    badge = "CEPAT",
-                    desc = "File solid memakai MP4 hardware agar lebih cepat, file transparan tetap WebM Alpha.",
+                    title = "Solid WebM · Transparan MOV",
+                    badge = "STUDIO",
+                    desc = "File solid tetap WebM (VP9), file transparan memakai MOV (ProRes 4444 Alpha).",
                     highlighted = false,
-                    solidFmt = "MP4",
-                    transparentFmt = "WebM"
+                    solidFmt = "WebM",
+                    transparentFmt = "MOV"
                 )
             }
             else -> {
                 addFormatOptionCard(
-                    title = "Solid MP4 · Transparan WebM",
+                    title = "Solid MP4 ($activeCodec) · Transparan WebM",
                     badge = "RINGAN",
-                    desc = "File solid tetap MP4 hardware, file transparan memakai WebM (VP9 Alpha).",
+                    desc = "File solid memakai MP4 ($activeCodec) hardware, file transparan memakai WebM (VP9 Alpha).",
                     highlighted = true,
                     solidFmt = "MP4",
                     transparentFmt = "WebM"
                 )
                 sheet.addView(space(10))
                 addFormatOptionCard(
-                    title = "Solid MP4 · Transparan MOV",
+                    title = "Solid MP4 ($activeCodec) · Transparan MOV",
                     badge = "STUDIO",
-                    desc = "File solid tetap MP4 hardware, file transparan memakai MOV (ProRes 4444 Alpha).",
+                    desc = "File solid memakai MP4 ($activeCodec) hardware, file transparan memakai MOV (ProRes 4444 Alpha).",
                     highlighted = false,
                     solidFmt = "MP4",
                     transparentFmt = "MOV"
@@ -4863,9 +4863,9 @@ p{
                 isMixed -> {
                     exportFormatNoticeLabel.visibility = View.VISIBLE
                     exportFormatNoticeLabel.text = when (selectedFormat) {
-                        "MOV" -> "Antrean campuran (Solid + Transparan): item Transparan memakai ProRes 4444 Alpha, item Solid memakai $selectedCodec."
-                        "WebM" -> "Antrean campuran (Solid + Transparan): seluruh file ke WebM (VP9), atau pisahkan Solid ke MP4 saat render."
-                        else -> "Antrean campuran (Solid + Transparan): item Solid ke MP4, item Transparan akan diminta pilih WebM/MOV saat render."
+                        "MOV" -> "Antrean campuran (Solid + Transparan): item Solid memakai MOV ($selectedCodec), item Transparan otomatis ProRes 4444 Alpha."
+                        "WebM" -> "Antrean campuran (Solid + Transparan): seluruh file ke WebM (VP9), atau alihkan Transparan ke MOV (ProRes 4444) saat render."
+                        else -> "Antrean campuran (Solid + Transparan): item Solid memakai MP4 ($selectedCodec), item Transparan pilih WebM/MOV saat render."
                     }
                 }
                 selectedFormat == "WebM" -> {
