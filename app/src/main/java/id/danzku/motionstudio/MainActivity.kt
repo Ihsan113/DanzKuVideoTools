@@ -2631,7 +2631,7 @@ p{
         exportResolutionCard.addView(cardHeader(R.drawable.ic_sliders, "Resolusi output", "UKURAN PIXEL"))
         exportResolutionCard.addView(space(10))
         addChoiceGroup(
-            resolutionCard, "resolution",
+            exportResolutionCard, "resolution",
             listOf("720p", "1080p", "2K", "4K", "Custom"),
             selectedResolution
         ) {
