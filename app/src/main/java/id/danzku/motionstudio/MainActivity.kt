@@ -2364,9 +2364,49 @@ p{
     }
 
     private fun showLicensePlansSheet() {
-        val (dialog, sheet) = createSheetDialog()
-        sheet.addView(sheetHeader("Paket Lisensi Studio", "Pilih paket sesuai kebutuhan lalu pesan via WhatsApp") { dialog.dismiss() })
-        sheet.addView(space(10))
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(110, 2, 4, 10))
+            setOnClickListener { dialog.dismiss() }
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(20))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadii = floatArrayOf(
+                    dp(22).toFloat(), dp(22).toFloat(),
+                    dp(22).toFloat(), dp(22).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(1), strokeColor)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+        val handle = View(this).apply { background = rounded(strokeColor, 4) }
+        sheet.addView(handle, LinearLayout.LayoutParams(dp(38), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(10)
+        })
+        val header = horizontal()
+        header.addView(spaceWidth(40))
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        titleCol.addView(label("Paket Lisensi Studio", 15, textPrimary, true).apply { gravity = Gravity.CENTER })
+        titleCol.addView(space(2))
+        titleCol.addView(label("Pilih paket lalu pesan via WhatsApp", 10, textSecondary, false).apply { gravity = Gravity.CENTER })
+        header.addView(titleCol)
+        val closeBtn = smallTextButton("✕").apply {
+            textSize = 13f
+            setOnClickListener { dialog.dismiss() }
+        }
+        header.addView(closeBtn, LinearLayout.LayoutParams(dp(40), dp(34)))
+        sheet.addView(header)
+        sheet.addView(space(12))
 
         val state = LicenseManager.currentState(this)
         val statusBox = label(
@@ -2407,6 +2447,8 @@ p{
             }
         }
         sheet.addView(goSettings, LinearLayout.LayoutParams(-1, dp(46)))
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        dialog.setContentView(root)
         dialog.setOnDismissListener { activeLicenseSheetContainer = null }
         dialog.show()
     }
@@ -3021,7 +3063,7 @@ p{
             positiveText = "Hapus",
             negativeText = "Batal",
             isDanger = true,
-            iconRes = R.drawable.ic_trash
+            iconRes = R.drawable.ic_sparkles
         ) {
                 val existing = readDrafts()
                 val updated = org.json.JSONArray()
@@ -3213,7 +3255,7 @@ p{
                     positiveText = "Hapus",
                     negativeText = "Batal",
                     isDanger = true,
-                    iconRes = R.drawable.ic_trash
+                    iconRes = R.drawable.ic_sparkles
                 ) {
                     prefs.edit().remove("render_history").apply()
                     refreshProjects()
@@ -3512,7 +3554,7 @@ p{
             positiveText = "Hapus kode",
             negativeText = "Batal",
             isDanger = true,
-            iconRes = R.drawable.ic_trash
+            iconRes = R.drawable.ic_sparkles
         ) {
                 if (previewIsPlaying) pausePreview()
                 previewHandler.removeCallbacks(previewTicker)
