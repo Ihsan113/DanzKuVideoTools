@@ -1453,9 +1453,14 @@ p{
             }
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val top = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-            top.addView(label(title, 14, textPrimary, true))
+            top.addView(label(title, 13, textPrimary, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, -2, 1f))
             top.addView(spaceWidth(8))
             top.addView(label(badge, 9, if (highlighted) Color.WHITE else accentEnd, true).apply {
+                maxLines = 1
+                setSingleLine(true)
                 setPadding(dp(7), dp(2), dp(7), dp(2))
                 background = rounded(if (highlighted) accent else accentDim, 6)
             })
@@ -1482,9 +1487,9 @@ p{
                 )
                 sheet.addView(space(10))
                 addFormatOptionCard(
-                    title = "Solid MOV · Transparan WebM",
+                    title = "Solid MOV ($activeCodec) · Transparan WebM",
                     badge = "HEMAT",
-                    desc = "File transparan dialihkan ke WebM (VP9 Alpha) agar ukuran file jauh lebih ringan.",
+                    desc = "File solid memakai MOV ($activeCodec), file transparan dialihkan ke WebM (VP9 Alpha) agar lebih ringan.",
                     highlighted = false,
                     solidFmt = "MOV",
                     transparentFmt = "WebM"
@@ -1501,7 +1506,7 @@ p{
                 )
                 sheet.addView(space(10))
                 addFormatOptionCard(
-                    title = "Solid WebM · Transparan MOV",
+                    title = "Solid WebM (VP9) · Transparan MOV",
                     badge = "STUDIO",
                     desc = "File solid tetap WebM (VP9), file transparan memakai MOV (ProRes 4444 Alpha).",
                     highlighted = false,
