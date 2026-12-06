@@ -177,6 +177,15 @@ class MainActivity : Activity() {
     private var previewPanY = 0f
     private var pendingExportHtml: String = ""
     private lateinit var filmstripGenerator: FilmstripThumbnailGenerator
+    private var isBatchExportMode: Boolean = false
+    private var currentBatchZipName: String = ""
+    private var currentBatchItems: MutableList<BatchHtmlItem> = mutableListOf()
+    private lateinit var exportHeaderTitle: TextView
+    private lateinit var exportSingleSummaryCard: LinearLayout
+    private lateinit var exportResolutionCard: LinearLayout
+    private lateinit var exportBatchCard: LinearLayout
+    private lateinit var exportBatchSummaryLabel: TextView
+    private lateinit var exportBatchListContainer: LinearLayout
     private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
@@ -384,7 +393,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.13", 10, textSecondary, true).apply {
+        val version = label("v0.11.15", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -621,7 +630,7 @@ p{
             return
         }
         if (activeTab == "export") {
-            navigateTo("editor")
+            navigateTo(if (isBatchExportMode) "home" else "editor")
             return
         }
         if (activeTab == "editor") {
@@ -1122,7 +1131,11 @@ p{
         }
 
         items.sortBy { it.name.lowercase() }
-        showBatchExportSheet(zipName, items)
+        currentBatchZipName = zipName
+        currentBatchItems = items
+        isBatchExportMode = true
+        syncExportModeUi()
+        navigateTo("export")
     }
 
     private fun queryDisplayName(uri: Uri): String? {
@@ -1135,206 +1148,105 @@ p{
         }
     }
 
-    private fun showBatchExportSheet(zipName: String, items: MutableList<BatchHtmlItem>) {
-        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(110, 2, 4, 10))
-            setOnClickListener { dialog.dismiss() }
+    private fun syncExportModeUi() {
+        if (::exportHeaderTitle.isInitialized) {
+            exportHeaderTitle.text = if (isBatchExportMode) "Export Masal (.ZIP)" else "Export Settings"
         }
-        val sheet = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(10), dp(18), dp(20))
-            background = GradientDrawable().apply {
-                setColor(cardColor)
-                cornerRadii = floatArrayOf(
-                    dp(22).toFloat(), dp(22).toFloat(),
-                    dp(22).toFloat(), dp(22).toFloat(),
-                    0f, 0f, 0f, 0f
+        if (::exportSingleSummaryCard.isInitialized) {
+            exportSingleSummaryCard.visibility = if (isBatchExportMode) View.GONE else View.VISIBLE
+        }
+        if (::exportResolutionCard.isInitialized) {
+            exportResolutionCard.visibility = View.VISIBLE
+        }
+        if (::exportBatchCard.isInitialized) {
+            exportBatchCard.visibility = if (isBatchExportMode) View.VISIBLE else View.GONE
+        }
+        if (isBatchExportMode) {
+            renderExportBatchList()
+        } else if (::renderButton.isInitialized && !renderInProgress) {
+            renderButton.text = "Render video di HP"
+            renderButton.isEnabled = true
+            renderButton.alpha = 1f
+        }
+    }
+
+    private fun renderExportBatchList() {
+        if (!::exportBatchListContainer.isInitialized) return
+        exportBatchListContainer.removeAllViews()
+        currentBatchItems.forEachIndexed { idx, item ->
+            val hasIssues = item.issues.isNotEmpty()
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(11), dp(9), dp(11), dp(9))
+                background = ripple(
+                    bordered(if (item.selected) accentDim else fieldColor, 12, if (item.selected) accentLine else strokeColor),
+                    12
                 )
-                setStroke(dp(1), strokeColor)
-            }
-            isClickable = true
-            isFocusable = true
-        }
-        val handle = View(this).apply { background = rounded(strokeColor, 4) }
-        sheet.addView(handle, LinearLayout.LayoutParams(dp(38), dp(4)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(10)
-        })
-        val header = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(spaceWidth(40))
-        val titleCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        titleCol.addView(label("Ekspor Masal (.ZIP)", 15, textPrimary, true).apply { gravity = Gravity.CENTER })
-        titleCol.addView(space(2))
-        titleCol.addView(label("$zipName · ${items.size} file HTML", 10, textSecondary, false).apply { gravity = Gravity.CENTER })
-        header.addView(titleCol)
-        val closeBtn = compactPillButton("✕").apply {
-            textSize = 13f
-            setTextColor(textSecondary)
-            setOnClickListener { dialog.dismiss() }
-        }
-        header.addView(closeBtn, LinearLayout.LayoutParams(dp(40), dp(34)))
-        sheet.addView(header)
-        sheet.addView(space(10))
-
-        var followPerFileMetadata = true
-        var batchFps = if (selectedFps == "60 FPS") 60 else 30
-        var batchFormat = selectedFormat
-        var batchEngine = selectedRenderEngine
-
-        val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val startBtn = button("Mulai Ekspor (${items.count { it.selected }} Video)", true)
-
-        fun updateStartLabel() {
-            val cnt = items.count { it.selected }
-            startBtn.text = "Mulai Ekspor ($cnt Video)"
-            startBtn.isEnabled = cnt > 0
-            startBtn.alpha = if (cnt > 0) 1f else 0.45f
-        }
-
-        fun renderItemRows() {
-            listContainer.removeAllViews()
-            items.forEachIndexed { idx, item ->
-                val hasIssues = item.issues.isNotEmpty()
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
-                    background = ripple(
-                        bordered(if (item.selected) accentDim else fieldColor, 14, if (item.selected) accentLine else strokeColor),
-                        14
-                    )
-                    isClickable = true
-                    setOnClickListener {
-                        item.selected = !item.selected
-                        renderItemRows()
-                        updateStartLabel()
-                    }
+                isClickable = true
+                setOnClickListener {
+                    item.selected = !item.selected
+                    renderExportBatchList()
                 }
-                val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                info.addView(label(item.name, 12.5f.toInt(), textPrimary, true).apply { maxLines = 1 })
-                val meta = item.settings?.let {
-                    "${it.resolution} · ${it.aspectRatio} · ${it.durationSeconds}s · ${it.backgroundMode}"
-                } ?: "Metadata default (1080p · 16:9 · 8s)"
-                val subTxt = if (hasIssues) "⚠ ${item.issues.first()}" else meta
-                info.addView(space(2))
-                info.addView(label(subTxt, 10, if (hasIssues) warn else textSecondary, false).apply { maxLines = 1 })
-                row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-                row.addView(spaceWidth(8))
-                val pill = label(if (item.selected) "SIAP" else "SKIP", 9, if (item.selected) Color.WHITE else textSecondary, true).apply {
-                    setPadding(dp(8), dp(4), dp(8), dp(4))
-                    background = rounded(if (item.selected) accent else cardColor, 8)
-                }
-                row.addView(pill)
-                listContainer.addView(row, LinearLayout.LayoutParams(-1, -2))
-                if (idx < items.lastIndex) listContainer.addView(space(6))
             }
+            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            info.addView(label(item.name, 12, textPrimary, true).apply { maxLines = 1 })
+            val meta = item.settings?.let {
+                "${it.resolution} · ${it.aspectRatio} · ${it.durationSeconds}s · ${it.backgroundMode}"
+            } ?: "Metadata default (1080p · 16:9 · 8s)"
+            val subTxt = if (hasIssues) "⚠ ${item.issues.first()}" else meta
+            info.addView(space(2))
+            info.addView(label(subTxt, 10, if (hasIssues) warn else textSecondary, false).apply { maxLines = 1 })
+            row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(spaceWidth(8))
+            val pill = label(if (item.selected) "SIAP" else "SKIP", 9, if (item.selected) Color.WHITE else textSecondary, true).apply {
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                background = rounded(if (item.selected) accent else cardColor, 8)
+            }
+            row.addView(pill)
+            exportBatchListContainer.addView(row, LinearLayout.LayoutParams(-1, -2))
+            if (idx < currentBatchItems.lastIndex) exportBatchListContainer.addView(space(6))
         }
-        renderItemRows()
+        val selectedCount = currentBatchItems.count { it.selected }
+        if (::exportBatchSummaryLabel.isInitialized) {
+            exportBatchSummaryLabel.text = "$currentBatchZipName · $selectedCount/${currentBatchItems.size} file siap (rasio, durasi & latar ikut HTML)"
+        }
+        if (::renderButton.isInitialized && !renderInProgress) {
+            renderButton.text = "Ekspor $selectedCount Video (ZIP)"
+            renderButton.isEnabled = selectedCount > 0
+            renderButton.alpha = if (selectedCount > 0) 1f else 0.45f
+        }
+    }
 
-        val scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(listContainer, FrameLayout.LayoutParams(-1, -2))
+    private fun triggerBatchRenderFromExportPage() {
+        if (renderInProgress) return
+        val selectedQueue = currentBatchItems.filter { it.selected }
+        if (selectedQueue.isEmpty()) {
+            toast("Pilih minimal 1 file HTML")
+            return
         }
-        val listMaxH = (resources.displayMetrics.heightPixels * 0.34f).toInt()
-        sheet.addView(scroll, LinearLayout.LayoutParams(-1, listMaxH))
-        sheet.addView(space(10))
-
-        // Compact Batch Options
-        sheet.addView(label("Pengaturan Antrean", 10, textSecondary, true))
-        sheet.addView(space(6))
-        val modeRow = horizontal()
-        lateinit var metaBtn: Button
-        lateinit var uniformBtn: Button
-        fun refreshModePills() {
-            metaBtn.background = ripple(bordered(if (followPerFileMetadata) accentDim else fieldColor, 12, if (followPerFileMetadata) accent else strokeColor), 12)
-            metaBtn.setTextColor(if (followPerFileMetadata) accentEnd else textSecondary)
-            uniformBtn.background = ripple(bordered(if (!followPerFileMetadata) accentDim else fieldColor, 12, if (!followPerFileMetadata) accent else strokeColor), 12)
-            uniformBtn.setTextColor(if (!followPerFileMetadata) accentEnd else textSecondary)
+        if (!LicenseManager.isLicensed(this)) {
+            showAppDialog(
+                title = "Lisensi Diperlukan",
+                message = "Ekspor masal memerlukan token lisensi aktif. Pilih paket via WhatsApp atau masukkan token di Pengaturan.",
+                positiveText = "Input Token",
+                negativeText = "Tutup",
+                neutralText = "Lihat Paket",
+                iconRes = R.drawable.ic_sparkles,
+                onNeutral = { showLicensePlansSheet() }
+            ) { navigateTo("settings") }
+            return
         }
-        metaBtn = compactPillButton("Ikuti Metadata HTML").apply {
-            setOnClickListener { followPerFileMetadata = true; refreshModePills() }
+        val fps: Int
+        try {
+            resolveSize()
+            fps = getFps()
+            getBitrate()
+        } catch (e: IllegalArgumentException) {
+            toast(e.message ?: "Pengaturan ekspor tidak valid")
+            return
         }
-        uniformBtn = compactPillButton("Seragam (Kanvas Aktif)").apply {
-            setOnClickListener { followPerFileMetadata = false; refreshModePills() }
-        }
-        modeRow.addView(metaBtn, LinearLayout.LayoutParams(0, dp(34), 1f))
-        modeRow.addView(spaceWidth(8))
-        modeRow.addView(uniformBtn, LinearLayout.LayoutParams(0, dp(34), 1f))
-        refreshModePills()
-        sheet.addView(modeRow)
-        sheet.addView(space(8))
-
-        val specRow = horizontal()
-        lateinit var fpsPill: Button
-        lateinit var fmtPill: Button
-        lateinit var engPill: Button
-        fpsPill = compactPillButton("$batchFps FPS").apply {
-            setOnClickListener {
-                batchFps = if (batchFps == 30) 60 else 30
-                text = "$batchFps FPS"
-            }
-        }
-        fmtPill = compactPillButton("Format: $batchFormat").apply {
-            setOnClickListener {
-                batchFormat = when (batchFormat) {
-                    "MP4" -> "WebM"
-                    "WebM" -> "MOV"
-                    else -> "MP4"
-                }
-                text = "Format: $batchFormat"
-            }
-        }
-        engPill = compactPillButton("Engine: $batchEngine").apply {
-            setOnClickListener {
-                batchEngine = when (batchEngine) {
-                    "Auto" -> "Hardware"
-                    "Hardware" -> "Software"
-                    else -> "Auto"
-                }
-                text = "Engine: $batchEngine"
-            }
-        }
-        specRow.addView(fpsPill, LinearLayout.LayoutParams(0, dp(32), 1f))
-        specRow.addView(spaceWidth(6))
-        specRow.addView(fmtPill, LinearLayout.LayoutParams(0, dp(32), 1f))
-        specRow.addView(spaceWidth(6))
-        specRow.addView(engPill, LinearLayout.LayoutParams(0, dp(32), 1f))
-        sheet.addView(specRow)
-        sheet.addView(space(12))
-
-        startBtn.setOnClickListener {
-            val selectedQueue = items.filter { it.selected }
-            if (selectedQueue.isEmpty()) {
-                toast("Pilih minimal 1 file HTML")
-                return@setOnClickListener
-            }
-            if (!LicenseManager.isLicensed(this)) {
-                dialog.dismiss()
-                showAppDialog(
-                    title = "Lisensi Diperlukan",
-                    message = "Ekspor masal memerlukan token lisensi aktif. Pilih paket via WhatsApp atau masukkan token di Pengaturan.",
-                    positiveText = "Input Token",
-                    negativeText = "Tutup",
-                    neutralText = "Lihat Paket",
-                    iconRes = R.drawable.ic_sparkles,
-                    onNeutral = { showLicensePlansSheet() }
-                ) { navigateTo("settings") }
-                return@setOnClickListener
-            }
-            dialog.dismiss()
-            startBatchRenderQueue(selectedQueue, followPerFileMetadata, batchFps, batchFormat, batchEngine)
-        }
-        updateStartLabel()
-        sheet.addView(startBtn, LinearLayout.LayoutParams(-1, dp(48)))
-
-        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        dialog.setContentView(root)
-        dialog.show()
+        startBatchRenderQueue(selectedQueue, true, fps, selectedFormat, selectedRenderEngine)
     }
 
     private fun resolveSizeForSettings(cfg: MotionProjectSettings): Pair<Int, Int> {
@@ -1403,7 +1315,12 @@ p{
             try {
                 for ((idx, item) in queue.withIndex()) {
                     if (renderCancelRequested) throw RenderCancelledException()
-                    val cfg = if (followPerFileMetadata) (item.settings ?: MotionProjectSettings()) else baseUniformSettings
+                    val rawItemCfg = if (followPerFileMetadata) (item.settings ?: MotionProjectSettings()) else baseUniformSettings
+                    val cfg = rawItemCfg.copy(
+                        resolution = selectedResolution,
+                        customWidth = baseUniformSettings.customWidth,
+                        customHeight = baseUniformSettings.customHeight
+                    )
                     val dims = resolveSizeForSettings(cfg)
                     val isTransparent = cfg.backgroundMode == "Transparent"
                     val outFmt = if (isTransparent && requestedFormat == "MP4") "WebM" else requestedFormat
@@ -1922,7 +1839,7 @@ p{
             minimumHeight = dp(34)
             setPadding(dp(16), 0, dp(16), 0)
             contentDescription = "Buka pengaturan ekspor"
-            setOnClickListener { navigateTo("export") }
+            setOnClickListener { isBatchExportMode = false; syncExportModeUi(); navigateTo("export") }
         }
         editorHeader.addView(exportShortcut, LinearLayout.LayoutParams(-2, dp(34)))
         root.addView(editorHeader)
@@ -2653,15 +2570,16 @@ p{
         val content = page.second
         val exportHeader = horizontal().apply { setPadding(0, dp(2), 0, dp(4)) }
         val backEditorBtn = smallTextButton("←")
-        backEditorBtn.contentDescription = "Kembali ke Editor"
-        backEditorBtn.setOnClickListener { navigateTo("editor") }
+        backEditorBtn.contentDescription = "Kembali"
+        backEditorBtn.setOnClickListener { navigateTo(if (isBatchExportMode) "home" else "editor") }
         exportHeader.addView(backEditorBtn, LinearLayout.LayoutParams(dp(40), dp(36)))
         exportHeader.addView(spaceWidth(10))
-        exportHeader.addView(label("Export Settings", 19, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        exportHeaderTitle = label("Export Settings", 19, textPrimary, true)
+        exportHeader.addView(exportHeaderTitle, LinearLayout.LayoutParams(0, -2, 1f))
         content.addView(exportHeader)
         content.addView(space(12))
 
-        val summaryCard = card().apply {
+        exportSingleSummaryCard = card().apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.rgb(22, 29, 44), Color.rgb(18, 22, 31))
@@ -2670,19 +2588,48 @@ p{
                 setStroke(dp(1), Color.rgb(45, 62, 95))
             }
         }
-        summaryCard.addView(cardHeader(R.drawable.ic_film, "Kanvas aktif", "HUD MONITOR"))
-        summaryCard.addView(space(6))
+        exportSingleSummaryCard.addView(cardHeader(R.drawable.ic_film, "Kanvas aktif", "HUD MONITOR"))
+        exportSingleSummaryCard.addView(space(6))
         exportProjectSummary = label("", 12, accent, true).apply {
             typeface = Typeface.MONOSPACE
         }
-        summaryCard.addView(exportProjectSummary)
+        exportSingleSummaryCard.addView(exportProjectSummary)
         updateExportProjectSummary()
-        content.addView(summaryCard)
+        content.addView(exportSingleSummaryCard)
+
+        exportBatchCard = card().apply {
+            visibility = View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(22, 29, 44), Color.rgb(18, 22, 31))
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(45, 62, 95))
+            }
+        }
+        val batchTop = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        batchTop.addView(cardHeader(R.drawable.ic_film, "Antrean HTML (.ZIP)", "LATAR & RASIO IKUT HTML"), LinearLayout.LayoutParams(0, -2, 1f))
+        val repickZipBtn = compactPillButton("Ganti ZIP").apply {
+            setOnClickListener { pickBatchZipFile() }
+        }
+        batchTop.addView(repickZipBtn, LinearLayout.LayoutParams(-2, dp(30)))
+        exportBatchCard.addView(batchTop)
+        exportBatchCard.addView(space(6))
+        exportBatchSummaryLabel = label("", 11, accentEnd, true)
+        exportBatchCard.addView(exportBatchSummaryLabel)
+        exportBatchCard.addView(space(8))
+        exportBatchListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val batchScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(exportBatchListContainer, FrameLayout.LayoutParams(-1, -2))
+        }
+        exportBatchCard.addView(batchScroll, LinearLayout.LayoutParams(-1, dp(210)))
+        content.addView(exportBatchCard)
         content.addView(space(11))
 
-        val resolutionCard = card()
-        resolutionCard.addView(cardHeader(R.drawable.ic_sliders, "Resolusi output", "UKURAN PIXEL"))
-        resolutionCard.addView(space(10))
+        exportResolutionCard = card()
+        exportResolutionCard.addView(cardHeader(R.drawable.ic_sliders, "Resolusi output", "UKURAN PIXEL"))
+        exportResolutionCard.addView(space(10))
         addChoiceGroup(
             resolutionCard, "resolution",
             listOf("720p", "1080p", "2K", "4K", "Custom"),
@@ -2700,8 +2647,8 @@ p{
         customSizeRow.addView(customWidth, LinearLayout.LayoutParams(0, dp(42), 1f))
         customSizeRow.addView(spaceWidth(8))
         customSizeRow.addView(customHeight, LinearLayout.LayoutParams(0, dp(42), 1f))
-        resolutionCard.addView(space(7))
-        resolutionCard.addView(customSizeRow)
+        exportResolutionCard.addView(space(7))
+        exportResolutionCard.addView(customSizeRow)
         customWidth.addTextChangedListener(projectSettingsWatcher {
             updatePreviewViewport()
             updateExportProjectSummary()
@@ -2715,7 +2662,7 @@ p{
         updateCustomRows()
         updateBackgroundControls()
         updatePreviewViewport()
-        content.addView(resolutionCard)
+        content.addView(exportResolutionCard)
         content.addView(space(10))
 
         val formatCard = card()
@@ -2846,7 +2793,9 @@ p{
 
         renderButton = button("Render video di HP", true).apply {
             textSize = 15f
-            setOnClickListener { renderLocal() }
+            setOnClickListener {
+                if (isBatchExportMode) triggerBatchRenderFromExportPage() else renderLocal()
+            }
         }
         content.addView(renderButton, LinearLayout.LayoutParams(-1, dp(54)))
         content.addView(space(9))
@@ -3053,7 +3002,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.13")
+        infoRow(app, "Versi", "0.11.15")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -3805,6 +3754,10 @@ p{
             .putString("active_draft_id", currentDraftId)
             .putString("active_project_name", currentProjectName)
             .apply()
+        if (targetTab == "export") {
+            isBatchExportMode = false
+            syncExportModeUi()
+        }
         navigateTo(targetTab)
     }
 
@@ -5846,7 +5799,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.13 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.15 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -5865,7 +5818,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.13 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.15 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
