@@ -50,6 +50,8 @@ private class HardwareRenderFailureException(cause: Throwable) :
         cause
     )
 
+class RenderCancelledException : RuntimeException("Render dibatalkan oleh pengguna")
+
 class VideoRenderer(private val context: Context, private val webView: WebView) {
     fun render(
         html: String,
@@ -66,6 +68,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         forceSoftware: Boolean = false,
         forceHardware: Boolean = false,
         transparent: Boolean = false,
+        shouldCancel: () -> Boolean = { false },
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
     ): RenderResult {
@@ -89,7 +92,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 html, width, height, seconds, fps, codec, bitrate, outputFormat,
                 playbackSpeed, encodePreset, cpuThreads,
                 if (transparent) "Background transparan (Alpha)" else "Software dipilih manual",
-                onLog, onProgress, transparent = transparent
+                onLog, onProgress, transparent = transparent, shouldCancel = shouldCancel
             )
         }
 
@@ -105,8 +108,11 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     onLog = onLog,
                     onProgress = onProgress,
                     frameLimit = null,
-                    requireHardwareEncoder = true
+                    requireHardwareEncoder = true,
+                    shouldCancel = shouldCancel
                 )
+            } catch (cancelled: RenderCancelledException) {
+                throw cancelled
             } catch (hardwareError: Exception) {
                 onLog("Forced hardware render failed: " + hardwareError.stackTraceToString())
                 if (hardwareError is HardwareRenderFailureException) throw hardwareError
@@ -124,8 +130,11 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     onLog = onLog,
                     onProgress = { _, _ -> },
                     frameLimit = probeFrames,
-                    requireHardwareEncoder = true
+                    requireHardwareEncoder = true,
+                    shouldCancel = shouldCancel
                 )
+            } catch (cancelled: RenderCancelledException) {
+                throw cancelled
             } catch (preflightError: Exception) {
                 val reason = preflightError.cause?.message ?: preflightError.message
                     ?: "Preflight hardware tidak berhasil"
@@ -136,12 +145,13 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 )
                 return SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress
+                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, shouldCancel = shouldCancel
                 )
             }
 
             onLog("Hardware preflight passed · temporary probe deleted")
             probe.file.delete()
+            if (shouldCancel()) throw RenderCancelledException()
             onProgress(0, "Preflight berhasil · render utama dikunci ke hardware")
             return try {
                 renderHardware(
@@ -149,8 +159,11 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     onLog = onLog,
                     onProgress = onProgress,
                     frameLimit = null,
-                    requireHardwareEncoder = true
+                    requireHardwareEncoder = true,
+                    shouldCancel = shouldCancel
                 )
+            } catch (cancelled: RenderCancelledException) {
+                throw cancelled
             } catch (mainRenderError: Exception) {
                 onLog("Auto hardware render failed after successful preflight: " + mainRenderError.stackTraceToString())
                 val reason = mainRenderError.cause?.message ?: mainRenderError.message
@@ -159,7 +172,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 onProgress(0, "Hardware gagal · mengulang ekspor dari awal dengan Software")
                 SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress
+                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, shouldCancel = shouldCancel
                 )
             }
         }
@@ -167,7 +180,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         onLog("Selected pipeline requires software encoder for " + outputFormat + " / " + codec)
         return SoftwareFallbackRenderer(context, webView).render(
             html, width, height, seconds, fps, codec, bitrate, outputFormat,
-            playbackSpeed, encodePreset, cpuThreads, null, onLog, onProgress
+            playbackSpeed, encodePreset, cpuThreads, null, onLog, onProgress, shouldCancel = shouldCancel
         )
     }
 
@@ -177,7 +190,8 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         onLog: (String) -> Unit,
         onProgress: (Int, String) -> Unit,
         frameLimit: Int? = null,
-        requireHardwareEncoder: Boolean = false
+        requireHardwareEncoder: Boolean = false,
+        shouldCancel: () -> Boolean = { false }
     ): RenderResult {
         require(width >= 320 && height >= 320 && width % 2 == 0 && height % 2 == 0) { "Dimensi harus minimal 320 px dan genap" }
         require(seconds in 1..30) { "Durasi lokal harus 1–30 detik" }
@@ -247,6 +261,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             var eglSwapTotalMs = 0.0
             var drainTotalMs = 0.0
             for (index in 0 until totalFrames) {
+                if (shouldCancel()) throw RenderCancelledException()
                 // Use frame-index rational time directly; do not quantize via microseconds first.
                 val ptsNs = Math.round(index * 1_000_000_000.0 / fps)
                 val capture = activeFrameCapture.captureFrame(

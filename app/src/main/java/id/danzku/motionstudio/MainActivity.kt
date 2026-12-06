@@ -1,7 +1,6 @@
 package id.danzku.motionstudio
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ContentValues
 import android.content.Intent
@@ -152,8 +151,12 @@ class MainActivity : Activity() {
     private lateinit var settingsLicenseBadge: TextView
     private lateinit var settingsLicenseInput: EditText
     private lateinit var homeLicenseBanner: TextView
-    private lateinit var homePlansContainer: LinearLayout
+    private lateinit var homeLicenseStatusPill: TextView
+    private lateinit var homeLicensePriceHint: TextView
     private var loadedHomePlans: List<LicensePlan> = emptyList()
+    private var activeLicenseSheetContainer: LinearLayout? = null
+    private lateinit var overlayCancelButton: Button
+    @Volatile private var renderCancelRequested = false
     private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
@@ -361,7 +364,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.0", 10, textSecondary, true).apply {
+        val version = label("v0.11.2", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -476,6 +479,11 @@ p{
             gravity = Gravity.CENTER
         }
         column.addView(overlayHint)
+        column.addView(space(14))
+        overlayCancelButton = dangerSmallTextButton("Batalkan Render").apply {
+            setOnClickListener { requestCancelRender() }
+        }
+        column.addView(overlayCancelButton, LinearLayout.LayoutParams(-1, dp(44)))
 
         overlayActions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -535,6 +543,11 @@ p{
             overlayTitle.text = "Rendering video…"
             overlayActions.visibility = View.GONE
             overlayHint.visibility = View.VISIBLE
+            if (::overlayCancelButton.isInitialized) {
+                overlayCancelButton.visibility = View.VISIBLE
+                overlayCancelButton.isEnabled = true
+                overlayCancelButton.text = "Batalkan Render"
+            }
             updateRenderOverlay()
             overlayHandler.postDelayed(overlayTicker, 200L)
         } else {
@@ -546,6 +559,7 @@ p{
             overlayDetail.text = if (success) message else message + "\nBaca log debug di halaman Ekspor."
             overlayLogLine.text = ""
             overlayHint.visibility = View.GONE
+            if (::overlayCancelButton.isInitialized) overlayCancelButton.visibility = View.GONE
             overlayActions.visibility = View.VISIBLE
             overlayPlayButton.visibility = if (success) View.VISIBLE else View.GONE
             overlayProjectsButton.visibility = if (success) View.VISIBLE else View.GONE
@@ -582,7 +596,7 @@ p{
     override fun onBackPressed() {
         val overlay = renderOverlay
         if (overlay != null && overlay.visibility == View.VISIBLE) {
-            if (renderInProgress) toast("Render sedang berjalan") else hideRenderOverlay()
+            if (renderInProgress) requestCancelRender() else hideRenderOverlay()
             return
         }
         if (activeTab == "export") {
@@ -724,19 +738,34 @@ p{
         }, LinearLayout.LayoutParams(-1, dp(60)))
         content.addView(space(18))
 
-        content.addView(sectionTitle("Paket lisensi", "BELI VIA WHATSAPP"))
+        content.addView(sectionTitle("Lisensi Studio", "PAKET & HARGA"))
         content.addView(space(8))
-        homeLicenseBanner = label("", 11, accentEnd, true).apply {
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            background = bordered(accentDim, 12, accentLine)
-        }
-        content.addView(homeLicenseBanner, LinearLayout.LayoutParams(-1, -2))
-        content.addView(space(10))
-
-        homePlansContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(homePlansContainer)
         loadedHomePlans = LicenseManager.getCachedPlans(this)
-        renderHomePlanCards(loadedHomePlans)
+        val licCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            background = ripple(bordered(cardColor, 16, strokeColor), 16)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showLicensePlansSheet() }
+        }
+        val licTop = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        homeLicenseStatusPill = label("BELUM AKTIF", 9, warn, true).apply {
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = bordered(fieldColor, 8, strokeColor)
+            letterSpacing = 0.05f
+        }
+        licTop.addView(homeLicenseStatusPill)
+        licTop.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        licTop.addView(label("Lihat Paket  ›", 11, accentEnd, true))
+        licCard.addView(licTop)
+        licCard.addView(space(8))
+        homeLicenseBanner = label("", 13, textPrimary, true)
+        licCard.addView(homeLicenseBanner)
+        licCard.addView(space(3))
+        homeLicensePriceHint = label("", 11, textSecondary, false)
+        licCard.addView(homeLicensePriceHint)
+        content.addView(licCard, LinearLayout.LayoutParams(-1, -2))
         content.addView(space(20))
 
         content.addView(sectionTitleAction("Proyek terbaru", "Lihat semua  ›") {
@@ -2272,7 +2301,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.1")
+        infoRow(app, "Versi", "0.11.2")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -2298,107 +2327,265 @@ p{
             settingsLicenseBadge.text = text
             settingsLicenseBadge.setTextColor(if (state.active) accentEnd else warn)
         }
-        if (::homeLicenseBanner.isInitialized) {
-            homeLicenseBanner.text = if (state.active) text else "Status: Belum aktif · Beli paket di bawah lalu aktivasi di Pengaturan"
-            homeLicenseBanner.setTextColor(if (state.active) accentEnd else textSecondary)
+        val plansToShow = if (loadedHomePlans.isNotEmpty()) loadedHomePlans else LicenseManager.getCachedPlans(this)
+        if (::homeLicenseStatusPill.isInitialized) {
+            homeLicenseStatusPill.text = if (state.active) "AKTIF · ${state.plan.uppercase()}" else "BELUM AKTIF"
+            homeLicenseStatusPill.setTextColor(if (state.active) Color.WHITE else warn)
+            homeLicenseStatusPill.background = if (state.active) rounded(accent, 8) else bordered(fieldColor, 8, strokeColor)
         }
-        if (::homePlansContainer.isInitialized) {
-            val plansToShow = if (loadedHomePlans.isNotEmpty()) loadedHomePlans else LicenseManager.getCachedPlans(this)
-            renderHomePlanCards(plansToShow)
+        if (::homeLicenseBanner.isInitialized) {
+            if (state.active) {
+                val expLabel = if (state.expiresAt.equals("LIFETIME", true)) "Selamanya" else state.expiresAt.take(10)
+                homeLicenseBanner.text = "Lisensi aktif · Berlaku s/d $expLabel"
+                homeLicenseBanner.setTextColor(accentEnd)
+            } else {
+                homeLicenseBanner.text = "Buka ekspor 4K & alpha tanpa batas"
+                homeLicenseBanner.setTextColor(textPrimary)
+            }
+        }
+        if (::homeLicensePriceHint.isInitialized) {
+            val minPlan = plansToShow.minByOrNull { it.priceIdr }
+            homeLicensePriceHint.text = when {
+                state.active -> "Ketuk untuk melihat detail paket aktif atau perpanjang lisensi"
+                minPlan != null -> "Mulai ${minPlan.priceFormatted} (${minPlan.title}) · Ketuk untuk lihat semua paket"
+                else -> "Ketuk untuk cek info paket atau masukkan token di Pengaturan"
+            }
+        }
+        activeLicenseSheetContainer?.let { container ->
+            renderLicenseSheetCards(container, plansToShow)
         }
     }
 
     private fun refreshHomePlans() {
         LicenseManager.fetchPlans(this) { _, plans ->
             loadedHomePlans = plans
-            if (::homePlansContainer.isInitialized) {
-                renderHomePlanCards(plans)
-            }
+            refreshLicenseUi()
         }
     }
 
-    private fun renderHomePlanCards(plans: List<LicensePlan>) {
-        if (!::homePlansContainer.isInitialized) return
-        homePlansContainer.removeAllViews()
-        val state = LicenseManager.currentState(this)
+    private fun showLicensePlansSheet() {
+        val (dialog, sheet) = createSheetDialog()
+        sheet.addView(sheetHeader("Paket Lisensi Studio", "Pilih paket sesuai kebutuhan lalu pesan via WhatsApp") { dialog.dismiss() })
+        sheet.addView(space(10))
 
+        val state = LicenseManager.currentState(this)
+        val statusBox = label(
+            if (state.active) {
+                val expLabel = if (state.expiresAt.equals("LIFETIME", true)) "Selamanya" else state.expiresAt.take(10)
+                "✓ Lisensi aktif (${state.plan.uppercase()}) · Berlaku s/d $expLabel"
+            } else {
+                "Belum ada lisensi aktif · Setelah bayar, masukkan token di Pengaturan"
+            },
+            11,
+            if (state.active) accentEnd else textSecondary,
+            true
+        ).apply {
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = bordered(if (state.active) accentDim else fieldColor, 12, if (state.active) accentLine else strokeColor)
+        }
+        sheet.addView(statusBox, LinearLayout.LayoutParams(-1, -2))
+        sheet.addView(space(12))
+
+        val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        activeLicenseSheetContainer = listContainer
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listContainer, FrameLayout.LayoutParams(-1, -2))
+        }
+        val maxHeight = (resources.displayMetrics.heightPixels * 0.52f).toInt()
+        sheet.addView(scroll, LinearLayout.LayoutParams(-1, maxHeight))
+        sheet.addView(space(12))
+
+        val plans = if (loadedHomePlans.isNotEmpty()) loadedHomePlans else LicenseManager.getCachedPlans(this)
+        renderLicenseSheetCards(listContainer, plans)
+        refreshHomePlans()
+
+        val goSettings = button("Sudah punya token? Aktivasi di Pengaturan", false).apply {
+            setOnClickListener {
+                dialog.dismiss()
+                navigateTo("settings")
+            }
+        }
+        sheet.addView(goSettings, LinearLayout.LayoutParams(-1, dp(46)))
+        dialog.setOnDismissListener { activeLicenseSheetContainer = null }
+        dialog.show()
+    }
+
+    private fun renderLicenseSheetCards(container: LinearLayout, plans: List<LicensePlan>) {
+        container.removeAllViews()
+        val state = LicenseManager.currentState(this)
         if (plans.isEmpty()) {
             val emptyBox = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(14), dp(14), dp(14), dp(14))
-                background = bordered(cardColor, 16, strokeColor)
+                background = bordered(cardColor, 14, strokeColor)
             }
             emptyBox.addView(label("Pembelian paket sedang ditutup sementara oleh admin.", 12, textSecondary, false))
-            homePlansContainer.addView(emptyBox, LinearLayout.LayoutParams(-1, -2))
+            container.addView(emptyBox, LinearLayout.LayoutParams(-1, -2))
             return
         }
 
-        val rows = plans.chunked(2)
-        rows.forEachIndexed { rowIdx, pair ->
-            val row = horizontal()
-            pair.forEachIndexed { colIdx, plan ->
-                val isCurrentActive = state.active && state.plan.equals(plan.code, ignoreCase = true)
-                val badgeCol = when (plan.code.lowercase()) {
-                    "monthly" -> accent
-                    "lifetime" -> warn
-                    else -> accentEnd
-                }
-                val tileBg = if (isCurrentActive) bordered(accentDim, 16, accentEnd) else bordered(cardColor, 16, strokeColor)
-                val tile = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(13), dp(12), dp(13), dp(12))
-                    background = ripple(tileBg, 16)
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        if (isCurrentActive && plan.code.equals("lifetime", ignoreCase = true)) {
-                            toast("Paket Sekali Bayar kamu sudah aktif selamanya")
-                        } else {
-                            openWhatsAppPurchase(plan.title, "${plan.durationLabel} (${plan.priceFormatted})")
-                        }
+        plans.forEachIndexed { idx, plan ->
+            val isCurrentActive = state.active && state.plan.equals(plan.code, ignoreCase = true)
+            val badgeCol = when (plan.code.lowercase()) {
+                "monthly" -> accent
+                "lifetime" -> warn
+                else -> accentEnd
+            }
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(13), dp(14), dp(13))
+                background = ripple(bordered(if (isCurrentActive) accentDim else cardColor, 16, if (isCurrentActive) accentEnd else strokeColor), 16)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    if (isCurrentActive && plan.code.equals("lifetime", ignoreCase = true)) {
+                        toast("Paket Sekali Bayar kamu sudah aktif selamanya")
+                    } else {
+                        openWhatsAppPurchase(plan.title, "${plan.durationLabel} (${plan.priceFormatted})")
                     }
-                }
-
-                val topRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-                topRow.addView(label(plan.badgeText, 9, if (isCurrentActive) accentEnd else badgeCol, true).apply {
-                    letterSpacing = 0.06f
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                if (isCurrentActive) {
-                    val activePill = label("AKTIF", 9, Color.WHITE, true).apply {
-                        setPadding(dp(7), dp(2), dp(7), dp(2))
-                        background = rounded(accent, 8)
-                    }
-                    topRow.addView(activePill)
-                }
-                tile.addView(topRow)
-                tile.addView(space(4))
-                tile.addView(label(plan.title, 14, textPrimary, true))
-                tile.addView(space(2))
-                tile.addView(label(plan.priceFormatted, 15, if (isCurrentActive) accentEnd else textPrimary, true))
-                tile.addView(space(3))
-                tile.addView(label(plan.durationLabel, 10, textSecondary, false))
-                if (plan.description.isNotBlank()) {
-                    tile.addView(space(2))
-                    tile.addView(label(plan.description, 10, textSecondary, false).apply { maxLines = 2 })
-                }
-                tile.addView(space(8))
-                val footerTxt = if (isCurrentActive) {
-                    if (plan.code.equals("lifetime", ignoreCase = true)) "✓ Paket sedang aktif" else "✓ Sedang aktif · Perpanjang  ›"
-                } else {
-                    "Beli via WA  ›"
-                }
-                tile.addView(label(footerTxt, 11, accentEnd, true))
-
-                row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f))
-                if (colIdx == 0 && pair.size == 1) {
-                    row.addView(spaceWidth(9))
-                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-                } else if (colIdx == 0) {
-                    row.addView(spaceWidth(9))
                 }
             }
-            homePlansContainer.addView(row)
-            if (rowIdx < rows.lastIndex) homePlansContainer.addView(space(9))
+
+            val topRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+            topRow.addView(label(plan.badgeText, 9, if (isCurrentActive) accentEnd else badgeCol, true).apply {
+                letterSpacing = 0.06f
+            })
+            if (isCurrentActive) {
+                topRow.addView(spaceWidth(8))
+                topRow.addView(label("PAKET AKTIF", 9, Color.WHITE, true).apply {
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    background = rounded(accent, 8)
+                })
+            }
+            topRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            topRow.addView(label(plan.priceFormatted, 15, if (isCurrentActive) accentEnd else textPrimary, true))
+            tile.addView(topRow)
+            tile.addView(space(5))
+
+            val midRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+            midRow.addView(label("${plan.title} · ${plan.durationLabel}", 13, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+            val actionText = if (isCurrentActive) {
+                if (plan.code.equals("lifetime", ignoreCase = true)) "✓ Aktif" else "Perpanjang  ›"
+            } else {
+                "Beli via WA  ›"
+            }
+            midRow.addView(label(actionText, 11, accentEnd, true))
+            tile.addView(midRow)
+            if (plan.description.isNotBlank()) {
+                tile.addView(space(4))
+                tile.addView(label(plan.description, 11, textSecondary, false))
+            }
+            container.addView(tile, LinearLayout.LayoutParams(-1, -2))
+            if (idx < plans.lastIndex) container.addView(space(9))
+        }
+    }
+
+    private fun showAppDialog(
+        title: String,
+        message: String,
+        positiveText: String = "OK",
+        negativeText: String? = "Batal",
+        neutralText: String? = null,
+        isDanger: Boolean = false,
+        iconRes: Int = R.drawable.ic_sparkles,
+        onNeutral: (() -> Unit)? = null,
+        onPositive: (() -> Unit)? = null
+    ) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            background = bordered(cardColor, 20, strokeColor)
+        }
+        val header = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        val iconBox = FrameLayout(this).apply {
+            background = bordered(if (isDanger) Color.rgb(62, 22, 32) else accentDim, 11, if (isDanger) Color.rgb(176, 68, 92) else accentLine)
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(iconRes)
+            imageTintList = ColorStateList.valueOf(if (isDanger) danger else accentEnd)
+        }
+        iconBox.addView(icon, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        header.addView(iconBox, LinearLayout.LayoutParams(dp(36), dp(36)))
+        header.addView(spaceWidth(12))
+        header.addView(label(title, 16, textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(header)
+        root.addView(space(12))
+        root.addView(label(message, 13, textSecondary, false).apply {
+            setLineSpacing(dp(3).toFloat(), 1.0f)
+        })
+        root.addView(space(18))
+
+        val actions = horizontal().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        if (!neutralText.isNullOrBlank()) {
+            val neutralBtn = button(neutralText, false).apply {
+                textSize = 12f
+                setPadding(dp(12), 0, dp(12), 0)
+                setOnClickListener {
+                    dialog.dismiss()
+                    onNeutral?.invoke()
+                }
+            }
+            actions.addView(neutralBtn, LinearLayout.LayoutParams(-2, dp(40)))
+            actions.addView(spaceWidth(8))
+        }
+        if (!negativeText.isNullOrBlank()) {
+            val negBtn = button(negativeText, false).apply {
+                textSize = 12f
+                setPadding(dp(14), 0, dp(14), 0)
+                setOnClickListener { dialog.dismiss() }
+            }
+            actions.addView(negBtn, LinearLayout.LayoutParams(-2, dp(40)))
+            actions.addView(spaceWidth(8))
+        }
+        val posBtn = Button(this).apply {
+            text = positiveText
+            isAllCaps = false
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), 0, dp(16), 0)
+            background = ripple(rounded(if (isDanger) danger else accent, 12), 12)
+            setOnClickListener {
+                dialog.dismiss()
+                onPositive?.invoke()
+            }
+        }
+        actions.addView(posBtn, LinearLayout.LayoutParams(-2, dp(40)))
+        root.addView(actions, LinearLayout.LayoutParams(-1, -2))
+
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.58f)
+            val width = (resources.displayMetrics.widthPixels * 0.88f).toInt().coerceAtMost(dp(420))
+            setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        dialog.show()
+    }
+
+    private fun requestCancelRender() {
+        if (!renderInProgress || renderCancelRequested) return
+        showAppDialog(
+            title = "Batalkan render?",
+            message = "Proses render yang sedang berjalan akan dihentikan dan file sementara akan dibersihkan.",
+            positiveText = "Ya, Batalkan",
+            negativeText = "Lanjutkan Render",
+            isDanger = true,
+            iconRes = R.drawable.ic_clapperboard
+        ) {
+            renderCancelRequested = true
+            if (::overlayTitle.isInitialized) overlayTitle.text = "Membatalkan render…"
+            if (::overlayDetail.isInitialized) overlayDetail.text = "Menghentikan encoder dan membersihkan cache…"
+            if (::overlayCancelButton.isInitialized) {
+                overlayCancelButton.isEnabled = false
+                overlayCancelButton.text = "Membatalkan…"
+            }
+            try {
+                com.arthenica.ffmpegkit.FFmpegKit.cancel()
+            } catch (_: Throwable) { }
         }
     }
 
@@ -2828,11 +3015,14 @@ p{
     }
 
     private fun deleteDraft(draftId: String) {
-        AlertDialog.Builder(this)
-            .setTitle("Hapus draft?")
-            .setMessage("Draft proyek HTML ini akan dihapus dari daftar.")
-            .setNegativeButton("Batal", null)
-            .setPositiveButton("Hapus") { _, _ ->
+        showAppDialog(
+            title = "Hapus draft?",
+            message = "Draft proyek HTML ini akan dihapus dari daftar.",
+            positiveText = "Hapus",
+            negativeText = "Batal",
+            isDanger = true,
+            iconRes = R.drawable.ic_trash
+        ) {
                 val existing = readDrafts()
                 val updated = org.json.JSONArray()
                 for (i in 0 until existing.length()) {
@@ -2852,9 +3042,9 @@ p{
                     editorPrefs.remove("active_draft_id").remove("active_project_name").putString("html", "")
                 }
                 editorPrefs.apply()
-                refreshHomeRecent()
-                refreshProjects()
-            }.show()
+            refreshHomeRecent()
+            refreshProjects()
+        }
     }
 
     private fun draftRow(draft: org.json.JSONObject): View {
@@ -3017,15 +3207,18 @@ p{
             }
             val clear = dangerSmallTextButton("Hapus riwayat video")
             clear.setOnClickListener {
-                AlertDialog.Builder(this)
-                    .setTitle("Hapus riwayat?")
-                    .setMessage("Ini hanya menghapus daftar riwayat dari aplikasi. File video tidak dihapus.")
-                    .setNegativeButton("Batal", null)
-                    .setPositiveButton("Hapus") { _, _ ->
-                        prefs.edit().remove("render_history").apply()
-                        refreshProjects()
-                        refreshHomeRecent()
-                    }.show()
+                showAppDialog(
+                    title = "Hapus riwayat?",
+                    message = "Ini hanya menghapus daftar riwayat dari aplikasi. File video tidak dihapus.",
+                    positiveText = "Hapus",
+                    negativeText = "Batal",
+                    isDanger = true,
+                    iconRes = R.drawable.ic_trash
+                ) {
+                    prefs.edit().remove("render_history").apply()
+                    refreshProjects()
+                    refreshHomeRecent()
+                }
             }
             projectsContainer.addView(space(4))
             projectsContainer.addView(clear, LinearLayout.LayoutParams(-1, dp(42)))
@@ -3313,11 +3506,14 @@ p{
             toast("Source HTML sudah kosong")
             return
         }
-        val confirm = AlertDialog.Builder(this)
-            .setTitle("Hapus seluruh kode?")
-            .setMessage("Semua HTML, CSS, dan JavaScript di Editor akan dihapus. Tindakan ini tidak bisa dibatalkan.")
-            .setNegativeButton("Batal", null)
-            .setPositiveButton("Hapus kode") { _, _ ->
+        showAppDialog(
+            title = "Hapus seluruh kode?",
+            message = "Semua HTML, CSS, dan JavaScript di Editor akan dihapus. Tindakan ini tidak bisa dibatalkan.",
+            positiveText = "Hapus kode",
+            negativeText = "Batal",
+            isDanger = true,
+            iconRes = R.drawable.ic_trash
+        ) {
                 if (previewIsPlaying) pausePreview()
                 previewHandler.removeCallbacks(previewTicker)
                 previewIsPlaying = false
@@ -3347,12 +3543,7 @@ p{
                 refreshHtmlValidationUi()
                 updateEditorCanvasSummary()
                 toast("Semua kode berhasil dihapus")
-            }
-            .create()
-        confirm.setOnShowListener {
-            confirm.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(danger)
         }
-        confirm.show()
     }
 
     private fun jsDispatchFrameBlock(timeVar: String): String = """
@@ -4152,13 +4343,15 @@ p{
     private fun renderLocal() {
         if (renderInProgress) return
         if (!LicenseManager.isLicensed(this)) {
-            AlertDialog.Builder(this)
-                .setTitle("Lisensi Diperlukan")
-                .setMessage("Ekspor video memerlukan token lisensi aktif. Beli paket via WhatsApp di Beranda atau masukkan token di Pengaturan.")
-                .setPositiveButton("Input Token") { _, _ -> navigateTo("settings") }
-                .setNeutralButton("Lihat Paket") { _, _ -> navigateTo("home") }
-                .setNegativeButton("Tutup", null)
-                .show()
+            showAppDialog(
+                title = "Lisensi Diperlukan",
+                message = "Ekspor video memerlukan token lisensi aktif. Pilih paket via WhatsApp atau masukkan token di Pengaturan.",
+                positiveText = "Input Token",
+                negativeText = "Tutup",
+                neutralText = "Lihat Paket",
+                iconRes = R.drawable.ic_sparkles,
+                onNeutral = { showLicensePlansSheet() }
+            ) { navigateTo("settings") }
             return
         }
         val rawHtml = editor.text.toString()
@@ -4203,6 +4396,7 @@ p{
         appendRenderLog("Project: ${dimensions.first}×${dimensions.second} · ${seconds}s · ${fps} FPS · ${playbackSpeed}×")
         appendRenderLog("Output: ${outputFormat} / ${codec} · bitrate ${bitrate / 1_000_000} Mbps · engine ${selectedRenderEngine}")
         appendRenderLog("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}")
+        renderCancelRequested = false
         progress.progress = 0
         renderPercentLabel.text = "0%"
         setRendering(true, when {
@@ -4228,6 +4422,7 @@ p{
                     forceSoftware = forceSoftware,
                     forceHardware = forceHardware,
                     transparent = isTransparent,
+                    shouldCancel = { renderCancelRequested },
                     onLog = { line -> appendRenderLog(line) }
                 ) { percent, detail ->
                     runOnUiThread {
@@ -4272,12 +4467,30 @@ p{
                     refreshPreview(previewPositionMs, previewWasPlaying)
                 }
             } catch (t: Throwable) {
-                appendRenderLog("ERROR: " + (t.message ?: t.javaClass.simpleName))
-                appendRenderLog(t.stackTraceToString())
-                runOnUiThread {
-                    setRendering(false, "Render gagal · " + (t.message ?: t.javaClass.simpleName))
-                    Toast.makeText(this, "Render gagal. Baca log debug untuk detail.", Toast.LENGTH_LONG).show()
-                    refreshPreview(previewPositionMs, previewWasPlaying)
+                if (t is RenderCancelledException || renderCancelRequested) {
+                    appendRenderLog("CANCELLED: Render dibatalkan oleh pengguna")
+                    runOnUiThread {
+                        renderInProgress = false
+                        renderCancelRequested = false
+                        progress.progress = 0
+                        renderPercentLabel.text = "0%"
+                        status.text = "Render dibatalkan"
+                        if (::renderButton.isInitialized) {
+                            renderButton.isEnabled = true
+                            renderButton.alpha = 1f
+                        }
+                        hideRenderOverlay()
+                        toast("Render dibatalkan")
+                        refreshPreview(previewPositionMs, previewWasPlaying)
+                    }
+                } else {
+                    appendRenderLog("ERROR: " + (t.message ?: t.javaClass.simpleName))
+                    appendRenderLog(t.stackTraceToString())
+                    runOnUiThread {
+                        setRendering(false, "Render gagal · " + (t.message ?: t.javaClass.simpleName))
+                        Toast.makeText(this, "Render gagal. Baca log debug untuk detail.", Toast.LENGTH_LONG).show()
+                        refreshPreview(previewPositionMs, previewWasPlaying)
+                    }
                 }
             }
         }
@@ -4379,32 +4592,94 @@ p{
         return """
 You are a senior motion graphics designer and responsive HTML5 Canvas/SVG animation engineer for **DanzKu Motion Studio**.
 
-=== PHASE 1: INTERACTIVE INTAKE FORM (DO THIS FIRST!) ===
-When the user pastes this prompt without complete project details, DO NOT generate HTML code yet.
-Instead, reply with a clean, friendly numbered form in the user's language (Indonesian if they speak Indonesian) asking them to fill in:
-1. **Topik / Konsep & Teks:** Apa tema animasi atau objek utamanya? (Sebutkan judul/subjudul jika ada teks, atau ketik "tanpa teks" untuk animasi visual murni)
-2. **Gaya Visual & Warna:** Pilih gaya (3D, 2.5D Isometrik, Flat 2D modern, atau Kinetic Typography) serta mode latar (`Transparent` tanpa latar, `Solid` + kode warna HEX, atau `Green Screen`)
-3. **Resolusi & Aspect Ratio:** Misalnya `1080p` atau `4K`, dan rasio `16:9` (horizontal), `9:16` (vertical), `1:1` (persegi), atau `4:5`
-4. **Durasi & Tempo:** Berapa detik durasi video (mis. `8 detik`, `12 detik`, `15 detik`) dan kecepatan (`1×`)?
+=== ATURAN ALUR PERCAKAPAN (WAJIB DIPATUHI) ===
+1. **Brief Proyek Baru:** Jika pengguna baru menempel prompt ini atau baru memberi ide singkat tanpa 4 detail di bawah, JANGAN buat HTML dulu. Ajukan form singkat bernomor dalam bahasa pengguna:
+   1. **Topik / Konsep & Teks:** Tema animasi/objek utama (atau ketik "tanpa teks" untuk visual murni)
+   2. **Gaya Visual & Latar:** Gaya (3D, 2.5D Isometrik, Flat 2D, atau Kinetic Typography) + mode latar (`Transparent` tanpa latar, `Solid` + HEX, atau `Green Screen`)
+   3. **Resolusi & Rasio:** `1080p` atau `4K`, rasio `16:9`, `9:16`, `1:1`, atau `4:5`
+   4. **Durasi & Tempo:** Misal `10 detik`, `12 detik`, `15 detik` (kecepatan `1×`)
+2. **ATURAN REVISI (PENTING!):** Jika di percakapan ini SUDAH ada kode HTML dan pengguna meminta revisi/perubahan (misal: *"ubah warna background"*, *"ganti teks"*, *"perbaiki objek"*, *"ubah kecepatan"*), **DILARANG mengulang pertanyaan form di atas!** Langsung terapkan perubahan yang diminta dan berikan **1 file HTML lengkap terbaru** yang siap tempel.
 
-Wait for the user's answers before generating the HTML. (If the user already provided all 4 details in their message, skip asking and proceed directly to Phase 2.)
+=== ATURAN TEKNIS & TEMPLATE WAJIB DANZKU ===
+Keluarkan **1 file HTML lengkap self-contained** (inline CSS & JS, tanpa CDN/font/gambar eksternal).
 
-=== PHASE 2: HTML DELIVERABLE RULES (AFTER USER ANSWERS) ===
-Return ONE complete, self-contained HTML document with inline CSS and JavaScript (no external CDNs, no remote fonts/images, no markdown explanations unless asked).
+1. **Metadata Proyek (`<head>`):**
+   Sertakan `<script type="application/json" id="danzku-project-settings">` dengan `"schema":"danzku-motion-project","version":1,"resolution":"1080p","aspectRatio":"16:9","durationSeconds":12,"backgroundMode":"Solid","backgroundColor":"#0B0D12","playbackSpeed":1` (sesuaikan nilai pilihan pengguna).
+2. **Stage & Background Bersih:**
+   - Wajib ada elemen utama `<div id="danzku-stage">` dengan `background: var(--danzku-project-background);` dan `html, body { width:100%; height:100%; margin:0; overflow:hidden; }`.
+   - Jika `backgroundMode` = `Transparent`: `html, body, #danzku-stage` wajib benar-benar transparan (`background: transparent`) tanpa radial glow atau shadow yang menutupi alpha.
+   - Jika `backgroundMode` = `Green Screen`: latar wajib solid rata tanpa gradasi/glow.
+3. **KONTRAK ANTI-AUTOPLAY & TIMELINE DETERMINISTIK (WAJIB IKUTI POLA INI):**
+   - Animasi **TIDAK BOLEH** auto-play sendiri saat mode preview dijeda (`window.__DANZKU_PREVIEW_PLAYING__ === false`) atau saat export (`window.__DANZKU_EXPORT_CAPTURE__ === true`).
+   - Wajib ikuti contoh pola JavaScript di bawah ini agar scrubbing timeline, pause/play, dan render 60 FPS bebas error:
 
-1. **DanzKu Project Metadata (REQUIRED in `<head>`):**
-   Embed `<script type="application/json" id="danzku-project-settings">` matching the user's chosen resolution, aspectRatio, durationSeconds, backgroundMode, backgroundColor, and playbackSpeed with `"schema":"danzku-motion-project","version":1`.
-2. **Editable Stage & Background:**
-   - Root container must have `id="danzku-stage"` using `background: var(--danzku-project-background);` and `html, body { width:100%; height:100%; margin:0; overflow:hidden; }`.
-   - Keep `body` and stage transparent (with no radial glows or backdrop shadows) when `backgroundMode` is `Transparent`.
-   - When `backgroundMode` is `Green Screen`, render a perfectly flat solid chroma background with NO radial glow, shadows, or gradients.
-3. **Deterministic Frame Rendering (60 FPS Export Ready):**
-   - Expose synchronous `window.renderAt(timeSeconds)` that renders the exact visual state for that absolute timestamp (no `setInterval`, no random unseeded jitter, no wall-clock drift).
-   - Listen for `danzku:frame` (`event.detail.time`) and `danzku:project-settings` (`event.detail`).
-   - Also read `window.__DANZKU_RENDER_TIME__` on startup, and only run a `requestAnimationFrame` preview loop when `typeof window.__DANZKU_PREVIEW_PLAYING__ === "undefined"` and `!window.__DANZKU_EXPORT_CAPTURE__`.
-4. **Responsive & Proportional Craft:**
-   - Use `ResizeObserver` for Canvas (capping `devicePixelRatio` cleanly) and adapt layout cleanly across `16:9`, `9:16`, and `1:1` without clipping or stretching.
-   - Keep all 2D/2.5D/3D objects proportional, well-spaced, with smooth easing, a strong opening frame, and a clean end hold.
+```html
+<script>
+(() => {
+  const stage = document.getElementById("danzku-stage");
+  const canvas = document.getElementById("scene");
+  const ctx = canvas.getContext("2d");
+  let settings = JSON.parse(document.getElementById("danzku-project-settings").textContent);
+
+  function applySettings(next) {
+    if (!next) return;
+    settings = { ...settings, ...next };
+    const bg = settings.backgroundMode === "Transparent"
+      ? "transparent"
+      : (settings.backgroundMode === "Green Screen" ? "#00B140" : (settings.backgroundColor || "#0B0D12"));
+    document.documentElement.style.setProperty("--danzku-project-background", bg);
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(2, Math.floor(stage.clientWidth * dpr));
+    canvas.height = Math.max(2, Math.floor(stage.clientHeight * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  // WAJIB deterministik: gambar kondisi tepat pada detik t (tanpa setInterval / Date.now)
+  window.renderAt = function(timeSeconds) {
+    const dur = Math.max(1, Number(settings.durationSeconds || 12));
+    const t = Math.max(0, Math.min(dur, Number(timeSeconds || 0)));
+    const p = t / dur; // progress 0..1
+    const w = stage.clientWidth, h = stage.clientHeight;
+    ctx.clearRect(0, 0, w, h);
+    // ... gambar seluruh animasi berdasarkan p (0..1) dan t ...
+  };
+
+  window.addEventListener("danzku:frame", (e) => {
+    if (e.detail && typeof e.detail.time === "number") window.renderAt(e.detail.time);
+  });
+  window.addEventListener("danzku:project-settings", (e) => {
+    applySettings(e.detail);
+    window.renderAt(window.__DANZKU_RENDER_TIME__ || 0);
+  });
+  new ResizeObserver(() => {
+    resize();
+    window.renderAt(window.__DANZKU_RENDER_TIME__ || 0);
+  }).observe(stage);
+
+  applySettings(settings);
+  resize();
+  window.renderAt(Number(window.__DANZKU_RENDER_TIME__ || 0));
+
+  // Hanya jalankan loop preview jika dibuka langsung di browser luar APK
+  if (typeof window.__DANZKU_PREVIEW_PLAYING__ === "undefined" && !window.__DANZKU_EXPORT_CAPTURE__) {
+    let start = null;
+    function tick(now) {
+      if (window.__DANZKU_PREVIEW_PLAYING__ === false || window.__DANZKU_EXPORT_CAPTURE__) return;
+      if (start === null) start = now;
+      const dur = Math.max(1, Number(settings.durationSeconds || 12));
+      window.renderAt(((now - start) / 1000) % dur);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+})();
+</script>
+```
+
+Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki easing halus, frame pembuka yang kuat, dan penahan akhir yang bersih.
 """.trimIndent()
     }
 
@@ -4518,19 +4793,18 @@ Return ONE complete, self-contained HTML document with inline CSS and JavaScript
     }
 
     private fun showLicenseNotice() {
-        AlertDialog.Builder(this)
-            .setTitle("Open-source notices")
-            .setMessage(
-                "DanzKu Motion Studio 0.11.0 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
-                    "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
-                    "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
-                    "Teks lisensi lengkap disertakan dalam file LICENSE di repository."
-            )
-            .setPositiveButton("Lihat lisensi") { _, _ ->
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.gnu.org/licenses/gpl-3.0.en.html")))
-            }
-            .setNegativeButton("Tutup", null)
-            .show()
+        showAppDialog(
+            title = "Open-source notices",
+            message = "DanzKu Motion Studio 0.11.2 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+                "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
+                "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
+                "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
+            positiveText = "Lihat lisensi",
+            negativeText = "Tutup",
+            iconRes = R.drawable.ic_settings
+        ) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.gnu.org/licenses/gpl-3.0.en.html")))
+        }
     }
 
     private fun simpleSelection(action: () -> Unit) =

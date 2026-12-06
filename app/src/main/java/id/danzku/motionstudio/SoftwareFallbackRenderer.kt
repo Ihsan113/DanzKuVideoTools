@@ -40,7 +40,8 @@ class SoftwareFallbackRenderer(
         fallbackReason: String?,
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit,
-        transparent: Boolean = false
+        transparent: Boolean = false,
+        shouldCancel: () -> Boolean = { false }
     ): RenderResult {
         require(seconds in 1..30) { "Durasi harus 1–30 detik" }
         val selectedCodec = if (outputFormat == "WebM") "VP9" else codec
@@ -152,6 +153,7 @@ class SoftwareFallbackRenderer(
             var pendingWriteFuture: Future<Double>? = null
             onLog("Frame preparation path: " + captureModeLabel)
             for (index in 0 until totalFrames) {
+                if (shouldCancel()) throw RenderCancelledException()
                 val writeBitmap = bitmaps[index % bitmaps.size]
 
                 // Preserve last frame content on static reuse when using ping-pong bitmaps.
@@ -318,7 +320,8 @@ class SoftwareFallbackRenderer(
             )
             onLog("FFmpeg command: " + args.joinToString(" "))
             onProgress(61, "Encoding " + encoderName(selectedCodec, encodePreset, cpuThreads) + " di CPU")
-            executeEncode(args, totalFrames, onLog, onProgress)
+            if (shouldCancel()) throw RenderCancelledException()
+            executeEncode(args, totalFrames, shouldCancel, onLog, onProgress)
 
             if (!output.exists() || output.length() < 1024L) {
                 throw IllegalStateException("FFmpeg tidak menghasilkan video yang valid")
@@ -496,6 +499,7 @@ class SoftwareFallbackRenderer(
     private fun executeEncode(
         arguments: Array<String>,
         totalFrames: Int,
+        shouldCancel: () -> Boolean,
         onLog: (String) -> Unit,
         onProgress: (Int, String) -> Unit
     ) {
@@ -523,10 +527,18 @@ class SoftwareFallbackRenderer(
             }
         )
 
-        if (!done.await(45, TimeUnit.MINUTES)) {
-            FFmpegKit.cancel(session.sessionId)
-            throw IllegalStateException("Software encode melebihi 45 menit dan dihentikan")
+        val deadlineMs = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(45)
+        while (!done.await(250, TimeUnit.MILLISECONDS)) {
+            if (shouldCancel()) {
+                FFmpegKit.cancel(session.sessionId)
+                throw RenderCancelledException()
+            }
+            if (System.currentTimeMillis() >= deadlineMs) {
+                FFmpegKit.cancel(session.sessionId)
+                throw IllegalStateException("Software encode melebihi 45 menit dan dihentikan")
+            }
         }
+        if (shouldCancel()) throw RenderCancelledException()
 
         val finished = result.get() ?: throw IllegalStateException("FFmpeg tidak mengembalikan hasil sesi")
         onLog("FFmpeg return code: " + finished.returnCode)
