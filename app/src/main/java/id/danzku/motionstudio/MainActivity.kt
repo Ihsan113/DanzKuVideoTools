@@ -65,15 +65,16 @@ class MainActivity : Activity() {
 
     private lateinit var customSizeRow: LinearLayout
     private lateinit var customRatioRow: LinearLayout
-    private lateinit var customFpsRow: LinearLayout
     private lateinit var customSpeedRow: LinearLayout
 
     private lateinit var customWidth: EditText
     private lateinit var customHeight: EditText
     private lateinit var ratioNumerator: EditText
     private lateinit var ratioDenominator: EditText
-    private lateinit var fpsInput: EditText
-    private lateinit var bitrateInput: EditText
+    private lateinit var fpsSlider: ModernSliderView
+    private lateinit var fpsValueBadge: TextView
+    private lateinit var bitrateSlider: ModernSliderView
+    private lateinit var bitrateValueBadge: TextView
     private lateinit var speedInput: EditText
     private lateinit var durationSeek: ModernSliderView
     private lateinit var durationValueLabel: TextView
@@ -189,6 +190,8 @@ class MainActivity : Activity() {
     private lateinit var exportBatchExpandBtn: Button
     private lateinit var exportResolutionGroupHost: LinearLayout
     private var lastResolutionGroupBatchMode: Boolean? = null
+    private lateinit var exportCodecGroupHost: LinearLayout
+    private var lastCodecGroupOptions: List<String> = emptyList()
     private lateinit var exportFormatNoticeLabel: TextView
     private lateinit var exportEngineNoticeLabel: TextView
     private var activeEditorSheet: Dialog? = null
@@ -196,8 +199,9 @@ class MainActivity : Activity() {
     private var selectedFormat = "MP4"
     private var selectedResolution = "1080p"
     private var selectedRatio = "16:9"
-    private var selectedCodec = "Auto"
-    private var selectedFps = "30"
+    private var selectedCodec = "H.264"
+    private var selectedFpsValue = 30
+    private var selectedBitrateMbps = 12
     private var selectedVideoSpeed = "1×"
     private var selectedRenderSpeed = "Balanced"
     private var selectedCpuThreads = "Auto"
@@ -353,7 +357,7 @@ p{
         window.navigationBarColor = background
         window.decorView.systemUiVisibility = 0
         selectedCpuThreads = prefs.getString("cpu_threads", "Auto") ?: "Auto"
-        selectedRenderEngine = prefs.getString("render_engine", "Auto") ?: "Auto"
+        selectedRenderEngine = "Auto"
         projectSettings = try {
             MotionProjectSettings.fromJson(
                 org.json.JSONObject(prefs.getString("project_settings", "{}") ?: "{}")
@@ -1187,8 +1191,7 @@ p{
         if (isBatchExportMode) {
             renderExportBatchList()
         } else {
-            selectedRenderEngine = prefs.getString("render_engine", "Auto") ?: "Auto"
-            setChoice("renderEngine", selectedRenderEngine)
+            selectedRenderEngine = "Auto"
             if (!renderInProgress) restoreRenderButtonState()
         }
         syncExportCapabilityControls()
@@ -1257,6 +1260,7 @@ p{
             }
         }
         if (!renderInProgress) restoreRenderButtonState()
+        syncExportCapabilityControls()
     }
 
     private fun showBatchQueueSheet() {
@@ -1356,16 +1360,17 @@ p{
         dialog.show()
     }
 
-    private fun showBatchTransparentFormatSheet(
+    private fun showBatchMixedFormatSheet(
         selectedQueue: List<BatchHtmlItem>,
         transparentCount: Int,
+        solidCount: Int,
         fps: Int
     ) {
-        val solidCount = selectedQueue.size - transparentCount
-        val subtitle = if (solidCount > 0) {
-            "$transparentCount dari ${selectedQueue.size} file memakai latar Transparan (MP4 tidak mendukung alpha). File solid tetap diekspor sebagai MP4."
-        } else {
-            "Semua ($transparentCount) file memakai latar Transparan, sedangkan MP4 tidak mendukung alpha."
+        val activeCodec = getCodec()
+        val subtitle = when (selectedFormat) {
+            "MOV" -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. File Transparan otomatis memakai MOV (ProRes 4444 Alpha), sedangkan file Solid memakai MOV ($activeCodec)."
+            "WebM" -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. Semua file dapat diekspor ke WebM (VP9), atau pisahkan file Solid ke MP4."
+            else -> "$transparentCount file Transparan & $solidCount file Solid terdeteksi. MP4 tidak mendukung alpha, sehingga hanya file Solid yang diekspor ke MP4."
         }
 
         val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
@@ -1405,9 +1410,9 @@ p{
         header.addView(iconBox, LinearLayout.LayoutParams(dp(38), dp(38)))
         header.addView(spaceWidth(12))
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleCol.addView(label("Pilih Format Transparan", 16, textPrimary, true))
+        titleCol.addView(label("Antrean Campuran ($selectedFormat)", 16, textPrimary, true))
         titleCol.addView(space(2))
-        titleCol.addView(label("Alpha Channel Export", 10, accentEnd, true))
+        titleCol.addView(label("$solidCount Solid · $transparentCount Transparan", 10, accentEnd, true))
         header.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
         sheet.addView(header)
         sheet.addView(space(10))
@@ -1421,7 +1426,8 @@ p{
             badge: String,
             desc: String,
             highlighted: Boolean,
-            formatChoice: String
+            solidFmt: String,
+            transparentFmt: String
         ) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1440,7 +1446,8 @@ p{
                     dialog.dismiss()
                     startBatchRenderQueue(
                         selectedQueue, true, fps, selectedFormat, "Auto",
-                        transparentFallbackFormat = formatChoice
+                        transparentFallbackFormat = transparentFmt,
+                        solidOutputFormat = solidFmt
                     )
                 }
             }
@@ -1463,21 +1470,65 @@ p{
             sheet.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
 
-        addFormatOptionCard(
-            title = "WebM (VP9 Alpha)",
-            badge = "RINGAN",
-            desc = "Ukuran file hemat, cocok untuk web, OBS & overlay ringan.",
-            highlighted = true,
-            formatChoice = "WebM"
-        )
-        sheet.addView(space(10))
-        addFormatOptionCard(
-            title = "MOV (ProRes 4444)",
-            badge = "STUDIO",
-            desc = "Kualitas lossless untuk After Effects, Premiere & Adobe Stock.",
-            highlighted = false,
-            formatChoice = "MOV"
-        )
+        when (selectedFormat) {
+            "MOV" -> {
+                addFormatOptionCard(
+                    title = "Semua MOV ($activeCodec + ProRes)",
+                    badge = "SERAGAM",
+                    desc = "File solid pakai MOV $activeCodec, file transparan otomatis ProRes 4444 Alpha.",
+                    highlighted = true,
+                    solidFmt = "MOV",
+                    transparentFmt = "MOV"
+                )
+                sheet.addView(space(10))
+                addFormatOptionCard(
+                    title = "Solid MOV · Transparan WebM",
+                    badge = "HEMAT",
+                    desc = "File transparan dialihkan ke WebM (VP9 Alpha) agar ukuran file jauh lebih ringan.",
+                    highlighted = false,
+                    solidFmt = "MOV",
+                    transparentFmt = "WebM"
+                )
+            }
+            "WebM" -> {
+                addFormatOptionCard(
+                    title = "Semua WebM (VP9)",
+                    badge = "SERAGAM",
+                    desc = "Semua file solid dan transparan diekspor sebagai WebM (VP9).",
+                    highlighted = true,
+                    solidFmt = "WebM",
+                    transparentFmt = "WebM"
+                )
+                sheet.addView(space(10))
+                addFormatOptionCard(
+                    title = "Solid MP4 · Transparan WebM",
+                    badge = "CEPAT",
+                    desc = "File solid memakai MP4 hardware agar lebih cepat, file transparan tetap WebM Alpha.",
+                    highlighted = false,
+                    solidFmt = "MP4",
+                    transparentFmt = "WebM"
+                )
+            }
+            else -> {
+                addFormatOptionCard(
+                    title = "Solid MP4 · Transparan WebM",
+                    badge = "RINGAN",
+                    desc = "File solid tetap MP4 hardware, file transparan memakai WebM (VP9 Alpha).",
+                    highlighted = true,
+                    solidFmt = "MP4",
+                    transparentFmt = "WebM"
+                )
+                sheet.addView(space(10))
+                addFormatOptionCard(
+                    title = "Solid MP4 · Transparan MOV",
+                    badge = "STUDIO",
+                    desc = "File solid tetap MP4 hardware, file transparan memakai MOV (ProRes 4444 Alpha).",
+                    highlighted = false,
+                    solidFmt = "MP4",
+                    transparentFmt = "MOV"
+                )
+            }
+        }
         sheet.addView(space(14))
         val cancelBtn = button("Batal", false).apply {
             setOnClickListener { dialog.dismiss() }
@@ -1519,11 +1570,16 @@ p{
             return
         }
         val transparentCount = selectedQueue.count { (it.settings?.backgroundMode ?: "Transparent") == "Transparent" }
-        if (selectedFormat == "MP4" && transparentCount > 0) {
-            showBatchTransparentFormatSheet(selectedQueue, transparentCount, fps)
+        val solidCount = selectedQueue.size - transparentCount
+        if (transparentCount > 0 && solidCount > 0) {
+            showBatchMixedFormatSheet(selectedQueue, transparentCount, solidCount, fps)
             return
         }
-        startBatchRenderQueue(selectedQueue, true, fps, selectedFormat, "Auto")
+        startBatchRenderQueue(
+            selectedQueue, true, fps, selectedFormat, "Auto",
+            transparentFallbackFormat = selectedFormat,
+            solidOutputFormat = selectedFormat
+        )
     }
 
     private fun resolveSizeForSettings(cfg: MotionProjectSettings): Pair<Int, Int> {
@@ -1563,7 +1619,8 @@ p{
         fps: Int,
         requestedFormat: String,
         engineMode: String,
-        transparentFallbackFormat: String = "WebM"
+        transparentFallbackFormat: String = "WebM",
+        solidOutputFormat: String = requestedFormat
     ) {
         if (renderInProgress || queue.isEmpty()) return
         if (::filmstripGenerator.isInitialized) filmstripGenerator.cancel()
@@ -1602,7 +1659,7 @@ p{
                     )
                     val dims = resolveSizeForSettings(cfg)
                     val isTransparent = cfg.backgroundMode == "Transparent"
-                    val outFmt = if (isTransparent && requestedFormat == "MP4") transparentFallbackFormat else requestedFormat
+                    val outFmt = if (isTransparent) transparentFallbackFormat else solidOutputFormat
                     val codec = when {
                         isTransparent && outFmt == "MOV" -> "ProRes 4444"
                         isTransparent && outFmt == "WebM" -> "VP9"
@@ -2958,36 +3015,14 @@ p{
         formatCard.addView(space(10))
         addChoiceGroup(formatCard, "format", listOf("MP4", "MOV", "WebM"), selectedFormat) {
             selectedFormat = it
-            if (it == "WebM") {
-                selectedCodec = "VP9"
-                setChoice("codec", "VP9")
-            } else if (it == "MOV" && !isBatchExportMode && selectedBackgroundMode == "Transparent") {
-                selectedCodec = "ProRes 4444"
-                setChoice("codec", "ProRes 4444")
-            } else if (selectedCodec == "VP9" || selectedCodec == "ProRes 4444") {
-                selectedCodec = "Auto"
-                setChoice("codec", "Auto")
-            }
             syncExportCapabilityControls()
             refreshPresetSelection()
         }
         formatCard.addView(space(12))
         formatCard.addView(label("Video codec", 11, textSecondary, true))
-        addChoiceGroup(formatCard, "codec", listOf("Auto", "H.264", "H.265", "VP9", "ProRes 4444"), selectedCodec) {
-            selectedCodec = it
-            if (it == "VP9" && selectedFormat != "WebM") {
-                selectedFormat = "WebM"
-                setChoice("format", "WebM")
-            } else if (it == "ProRes 4444" && selectedFormat != "MOV") {
-                selectedFormat = "MOV"
-                setChoice("format", "MOV")
-            } else if (it !in listOf("VP9", "Auto", "ProRes 4444") && selectedFormat == "WebM") {
-                selectedFormat = "MP4"
-                setChoice("format", "MP4")
-            }
-            syncExportCapabilityControls()
-            refreshPresetSelection()
-        }
+        formatCard.addView(space(6))
+        exportCodecGroupHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        formatCard.addView(exportCodecGroupHost, LinearLayout.LayoutParams(-1, -2))
         formatCard.addView(space(6))
         exportFormatNoticeLabel = label("", 10, accentEnd, false).apply { visibility = View.GONE }
         formatCard.addView(exportFormatNoticeLabel)
@@ -2996,100 +3031,94 @@ p{
 
         val qualityCard = card()
         qualityCard.addView(cardHeader(R.drawable.ic_gauge, "Kualitas encoding", "FPS & BITRATE"))
-        qualityCard.addView(space(10))
-        qualityCard.addView(label("Frame rate", 11, textSecondary, true))
-        addChoiceGroup(qualityCard, "fps", listOf("24", "30", "60", "Custom"), selectedFps) {
-            selectedFps = it
-            customFpsRow.visibility = if (it == "Custom") View.VISIBLE else View.GONE
-            if (it != "Custom") fpsInput.setText(it)
-            refreshPresetSelection()
-        }
-        customFpsRow = horizontal().apply { visibility = View.GONE }
-        fpsInput = numberField("Custom FPS (1–60)", selectedFps)
-        customFpsRow.addView(fpsInput, LinearLayout.LayoutParams(-1, dp(42)))
-        qualityCard.addView(space(7))
-        qualityCard.addView(customFpsRow)
         qualityCard.addView(space(12))
 
-        val bitrateHeader = horizontal()
-        bitrateHeader.addView(label("Video bitrate", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        bitrateHeader.addView(label("Mbps", 10, textSecondary, false))
-        qualityCard.addView(bitrateHeader)
-        bitrateInput = numberField("1–100 Mbps", "12")
-        qualityCard.addView(space(6))
-        qualityCard.addView(bitrateInput, LinearLayout.LayoutParams(-1, dp(42)))
-        qualityCard.addView(space(7))
-        addChoiceGroup(qualityCard, "bitrate", listOf("8", "12", "20", "35", "45"), "12") {
-            bitrateInput.setText(it)
-            refreshPresetSelection()
+        val fpsHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        fpsHeader.addView(label("Frame rate", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        fpsValueBadge = label("$selectedFpsValue FPS", 11, accentEnd, true).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            background = bordered(accentDim, 8, accentLine)
         }
+        fpsHeader.addView(fpsValueBadge)
+        qualityCard.addView(fpsHeader)
+        qualityCard.addView(space(4))
+        fpsSlider = ModernSliderView(this).apply {
+            max = 59
+            progress = (selectedFpsValue - 1).coerceIn(0, 59)
+            onProgressChanged = { p, fromUser ->
+                selectedFpsValue = (p + 1).coerceIn(1, 60)
+                fpsValueBadge.text = "$selectedFpsValue FPS"
+                if (fromUser) refreshPresetSelection()
+            }
+        }
+        qualityCard.addView(fpsSlider, LinearLayout.LayoutParams(-1, dp(38)))
+        val fpsScaleRow = horizontal()
+        fpsScaleRow.addView(label("1 FPS", 9, textSecondary, false), LinearLayout.LayoutParams(0, -2, 1f))
+        fpsScaleRow.addView(label("60 FPS", 9, textSecondary, false))
+        qualityCard.addView(fpsScaleRow)
+        qualityCard.addView(space(14))
+
+        val bitrateHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        bitrateHeader.addView(label("Video bitrate", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        bitrateValueBadge = label("$selectedBitrateMbps Mbps", 11, accentEnd, true).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            background = bordered(accentDim, 8, accentLine)
+        }
+        bitrateHeader.addView(bitrateValueBadge)
+        qualityCard.addView(bitrateHeader)
+        qualityCard.addView(space(4))
+        bitrateSlider = ModernSliderView(this).apply {
+            max = 99
+            progress = (selectedBitrateMbps - 1).coerceIn(0, 99)
+            onProgressChanged = { p, fromUser ->
+                selectedBitrateMbps = (p + 1).coerceIn(1, 100)
+                bitrateValueBadge.text = "$selectedBitrateMbps Mbps"
+                if (fromUser) refreshPresetSelection()
+            }
+        }
+        qualityCard.addView(bitrateSlider, LinearLayout.LayoutParams(-1, dp(38)))
+        val bitrateScaleRow = horizontal()
+        bitrateScaleRow.addView(label("1 Mbps", 9, textSecondary, false), LinearLayout.LayoutParams(0, -2, 1f))
+        bitrateScaleRow.addView(label("100 Mbps", 9, textSecondary, false))
+        qualityCard.addView(bitrateScaleRow)
         content.addView(qualityCard)
         content.addView(space(10))
 
         val engineCard = card()
-        engineCard.addView(cardHeader(R.drawable.ic_zap, "Render engine", "HARDWARE / CPU"))
-        engineCard.addView(space(10))
-        var softwarePanelExpanded = selectedRenderEngine == "Software"
-        val softwareOptionsPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = if (softwarePanelExpanded) View.VISIBLE else View.GONE
+        engineCard.addView(cardHeader(R.drawable.ic_zap, "Optimasi CPU & Fallback", "AUTO HARDWARE"))
+        engineCard.addView(space(8))
+        exportEngineNoticeLabel = label("", 10, accentEnd, false).apply {
+            setLineSpacing(dp(2).toFloat(), 1.0f)
         }
-        val softwareOptionsToggle = smallTextButton("")
-        fun updateSoftwareOptionsDisclosure() {
-            softwareOptionsPanel.visibility = if (softwarePanelExpanded) View.VISIBLE else View.GONE
-            softwareOptionsToggle.text = if (softwarePanelExpanded) {
-                "Pengaturan software lanjutan  ▲"
-            } else {
-                "Software lanjutan · $selectedRenderSpeed / CPU $selectedCpuThreads  ▼"
-            }
-        }
-        softwareOptionsToggle.setOnClickListener {
-            softwarePanelExpanded = !softwarePanelExpanded
-            updateSoftwareOptionsDisclosure()
-        }
-        updateSoftwareOptionsDisclosure()
-        addChoiceGroup(engineCard, "renderEngine", listOf("Auto", "Hardware", "Software"), selectedRenderEngine) {
-            selectedRenderEngine = it
-            prefs.edit().putString("render_engine", it).apply()
-            if (it == "Software") softwarePanelExpanded = true
-            updateSoftwareOptionsDisclosure()
-        }
-        engineCard.addView(space(6))
-        exportEngineNoticeLabel = label("", 10, accentEnd, false).apply { visibility = View.GONE }
         engineCard.addView(exportEngineNoticeLabel)
-        engineCard.addView(label(
-            "Auto memakai hardware lebih dulu dan beralih ke Software jika perlu. Hardware wajib MediaCodec yang kompatibel. Software memakai FFmpeg di CPU.",
-            10, textSecondary, false
-        ))
         syncExportCapabilityControls()
-        engineCard.addView(space(10))
-        engineCard.addView(softwareOptionsToggle, LinearLayout.LayoutParams(-1, dp(40)))
-        softwareOptionsPanel.addView(space(10))
-        softwareOptionsPanel.addView(label("Kecepatan encoder software", 11, textSecondary, true))
-        addChoiceGroup(softwareOptionsPanel, "renderSpeed", listOf("Fast", "Balanced", "Quality"), selectedRenderSpeed) {
+        engineCard.addView(space(12))
+        engineCard.addView(label("Kecepatan encoder software", 11, textSecondary, true))
+        engineCard.addView(space(6))
+        addChoiceGroup(engineCard, "renderSpeed", listOf("Fast", "Balanced", "Quality"), selectedRenderSpeed) {
             selectedRenderSpeed = it
-            updateSoftwareOptionsDisclosure()
             refreshPresetSelection()
         }
-        softwareOptionsPanel.addView(space(5))
-        softwareOptionsPanel.addView(label(
+        engineCard.addView(space(5))
+        engineCard.addView(label(
             "Fast: ultrafast · Balanced: veryfast · Quality: medium",
             10, textSecondary, false
         ))
-        softwareOptionsPanel.addView(space(11))
-        softwareOptionsPanel.addView(label("CPU threads · software", 11, textSecondary, true))
-        addChoiceGroup(softwareOptionsPanel, "cpuThreads", listOf("Auto", "4", "6", "Max"), selectedCpuThreads) { value ->
+        engineCard.addView(space(12))
+        engineCard.addView(label("CPU threads · software", 11, textSecondary, true))
+        engineCard.addView(space(6))
+        addChoiceGroup(engineCard, "cpuThreads", listOf("Auto", "4", "6", "Max"), selectedCpuThreads) { value ->
             selectedCpuThreads = value
             prefs.edit().putString("cpu_threads", value).apply()
-            updateSoftwareOptionsDisclosure()
         }
-        softwareOptionsPanel.addView(space(5))
-        softwareOptionsPanel.addView(label(
+        engineCard.addView(space(5))
+        engineCard.addView(label(
             Runtime.getRuntime().availableProcessors().toString() +
                 " logical cores terdeteksi. Max memakai semua thread yang dilaporkan sistem.",
             10, textSecondary, false
         ))
-        engineCard.addView(softwareOptionsPanel)
         content.addView(engineCard)
         content.addView(space(12))
 
@@ -4769,117 +4798,96 @@ p{
         btn.alpha = if (enabled) 1f else 0.36f
     }
 
+    private fun getExportQueueBgState(): Triple<Boolean, Boolean, Boolean> {
+        if (!isBatchExportMode) {
+            val trans = selectedBackgroundMode == "Transparent"
+            return Triple(trans, !trans, false)
+        }
+        val selectedQueue = currentBatchItems.filter { it.selected }
+        if (selectedQueue.isEmpty()) return Triple(false, false, false)
+        val tCount = selectedQueue.count { (it.settings?.backgroundMode ?: "Transparent") == "Transparent" }
+        val sCount = selectedQueue.size - tCount
+        return Triple(tCount == selectedQueue.size, sCount == selectedQueue.size, tCount > 0 && sCount > 0)
+    }
+
+    private fun rebuildCodecChoiceGroup(options: List<String>) {
+        if (!::exportCodecGroupHost.isInitialized) return
+        lastCodecGroupOptions = options
+        exportCodecGroupHost.removeAllViews()
+        addChoiceGroup(exportCodecGroupHost, "codec", options, selectedCodec) {
+            selectedCodec = it
+            syncExportCapabilityControls()
+            refreshPresetSelection()
+        }
+    }
+
     private fun syncExportCapabilityControls() {
-        val singleTransparent = !isBatchExportMode && selectedBackgroundMode == "Transparent"
+        val (allTransparent, allSolid, isMixed) = getExportQueueBgState()
 
         if (groupButtons.containsKey("format")) {
-            setGroupOptionEnabled("format", "MP4", !singleTransparent)
+            setGroupOptionEnabled("format", "MP4", !allTransparent)
             setGroupOptionEnabled("format", "MOV", true)
             setGroupOptionEnabled("format", "WebM", true)
-            if (singleTransparent && selectedFormat == "MP4") {
+            if (allTransparent && selectedFormat == "MP4") {
                 selectedFormat = "WebM"
                 setChoice("format", "WebM")
             }
         }
 
-        if (groupButtons.containsKey("codec")) {
-            if (singleTransparent) {
-                if (selectedFormat == "MOV") {
-                    setGroupOptionEnabled("codec", "Auto", false)
-                    setGroupOptionEnabled("codec", "H.264", false)
-                    setGroupOptionEnabled("codec", "H.265", false)
-                    setGroupOptionEnabled("codec", "VP9", false)
-                    setGroupOptionEnabled("codec", "ProRes 4444", true)
-                    if (selectedCodec != "ProRes 4444") {
-                        selectedCodec = "ProRes 4444"
-                        setChoice("codec", "ProRes 4444")
-                    }
-                } else {
-                    setGroupOptionEnabled("codec", "Auto", false)
-                    setGroupOptionEnabled("codec", "H.264", false)
-                    setGroupOptionEnabled("codec", "H.265", false)
-                    setGroupOptionEnabled("codec", "VP9", true)
-                    setGroupOptionEnabled("codec", "ProRes 4444", false)
-                    if (selectedCodec != "VP9") {
-                        selectedCodec = "VP9"
-                        setChoice("codec", "VP9")
-                    }
-                }
-            } else {
-                setGroupOptionEnabled("codec", "ProRes 4444", false)
-                if (selectedFormat == "WebM") {
-                    setGroupOptionEnabled("codec", "Auto", false)
-                    setGroupOptionEnabled("codec", "H.264", false)
-                    setGroupOptionEnabled("codec", "H.265", false)
-                    setGroupOptionEnabled("codec", "VP9", true)
-                    if (selectedCodec != "VP9") {
-                        selectedCodec = "VP9"
-                        setChoice("codec", "VP9")
-                    }
-                } else {
-                    setGroupOptionEnabled("codec", "Auto", true)
-                    setGroupOptionEnabled("codec", "H.264", true)
-                    setGroupOptionEnabled("codec", "H.265", true)
-                    setGroupOptionEnabled("codec", "VP9", false)
-                    if (selectedCodec == "VP9" || selectedCodec == "ProRes 4444") {
-                        selectedCodec = "Auto"
-                        setChoice("codec", "Auto")
-                    }
-                }
-            }
+        val supportedCodecs = when {
+            selectedFormat == "WebM" -> listOf("VP9")
+            selectedFormat == "MOV" && allTransparent -> listOf("ProRes 4444")
+            else -> listOf("H.264", "H.265")
         }
-
-        if (groupButtons.containsKey("renderEngine")) {
-            if (isBatchExportMode) {
-                setGroupOptionEnabled("renderEngine", "Auto", true)
-                setGroupOptionEnabled("renderEngine", "Hardware", false)
-                setGroupOptionEnabled("renderEngine", "Software", false)
-                if (selectedRenderEngine != "Auto") {
-                    selectedRenderEngine = "Auto"
-                    setChoice("renderEngine", "Auto")
-                }
+        if (selectedCodec !in supportedCodecs) {
+            selectedCodec = supportedCodecs.first()
+        }
+        if (::exportCodecGroupHost.isInitialized) {
+            if (lastCodecGroupOptions != supportedCodecs) {
+                rebuildCodecChoiceGroup(supportedCodecs)
             } else {
-                val allowHardware = !singleTransparent && (selectedFormat == "MP4" || selectedFormat == "MOV")
-                setGroupOptionEnabled("renderEngine", "Auto", !singleTransparent)
-                setGroupOptionEnabled("renderEngine", "Hardware", allowHardware)
-                setGroupOptionEnabled("renderEngine", "Software", true)
-                if (singleTransparent && selectedRenderEngine != "Software") {
-                    selectedRenderEngine = "Software"
-                    setChoice("renderEngine", "Software")
-                } else if (!allowHardware && selectedRenderEngine == "Hardware") {
-                    selectedRenderEngine = "Auto"
-                    setChoice("renderEngine", "Auto")
-                }
+                setChoice("codec", selectedCodec)
             }
         }
 
         if (::exportFormatNoticeLabel.isInitialized) {
-            if (singleTransparent) {
-                exportFormatNoticeLabel.visibility = View.VISIBLE
-                exportFormatNoticeLabel.text = if (selectedFormat == "MOV") {
-                    "Mode Transparan MOV otomatis memakai ProRes 4444 Alpha (MP4 dinonaktifkan)."
-                } else {
-                    "Mode Transparan aktif: mendukung WebM (VP9 Alpha) & MOV (ProRes 4444). MP4 dinonaktifkan."
+            when {
+                allTransparent -> {
+                    exportFormatNoticeLabel.visibility = View.VISIBLE
+                    exportFormatNoticeLabel.text = if (selectedFormat == "MOV") {
+                        "Semua file berlatar Transparan: MOV otomatis memakai ProRes 4444 Alpha (MP4 dinonaktifkan)."
+                    } else {
+                        "Semua file berlatar Transparan: mendukung WebM (VP9 Alpha) & MOV (ProRes 4444). MP4 dinonaktifkan."
+                    }
                 }
-            } else if (selectedFormat == "WebM") {
-                exportFormatNoticeLabel.visibility = View.VISIBLE
-                exportFormatNoticeLabel.text = "Container WebM memakai codec VP9."
-            } else {
-                exportFormatNoticeLabel.visibility = View.GONE
+                isMixed -> {
+                    exportFormatNoticeLabel.visibility = View.VISIBLE
+                    exportFormatNoticeLabel.text = when (selectedFormat) {
+                        "MOV" -> "Antrean campuran (Solid + Transparan): item Transparan memakai ProRes 4444 Alpha, item Solid memakai $selectedCodec."
+                        "WebM" -> "Antrean campuran (Solid + Transparan): seluruh file ke WebM (VP9), atau pisahkan Solid ke MP4 saat render."
+                        else -> "Antrean campuran (Solid + Transparan): item Solid ke MP4, item Transparan akan diminta pilih WebM/MOV saat render."
+                    }
+                }
+                selectedFormat == "WebM" -> {
+                    exportFormatNoticeLabel.visibility = View.VISIBLE
+                    exportFormatNoticeLabel.text = "Container WebM memakai codec VP9."
+                }
+                else -> {
+                    exportFormatNoticeLabel.visibility = View.GONE
+                }
             }
         }
+
         if (::exportEngineNoticeLabel.isInitialized) {
-            if (isBatchExportMode) {
-                exportEngineNoticeLabel.visibility = View.VISIBLE
-                exportEngineNoticeLabel.text = "Batch ZIP dikunci ke mode Auto: file solid H.264/H.265 memakai Hardware (fallback Software jika perlu), sedangkan file transparan & WebM otomatis memakai Software."
-            } else if (singleTransparent) {
-                exportEngineNoticeLabel.visibility = View.VISIBLE
-                exportEngineNoticeLabel.text = "Mode Transparan wajib memakai Software CPU (Auto & Hardware dinonaktifkan)."
+            exportEngineNoticeLabel.visibility = View.VISIBLE
+            exportEngineNoticeLabel.text = if (isBatchExportMode) {
+                "Otomatis memprioritaskan Hardware MediaCodec (H.264/H.265 Solid) dengan fallback CPU FFmpeg. File Transparan & WebM otomatis memakai CPU."
+            } else if (allTransparent) {
+                "Latar Transparan otomatis memakai CPU FFmpeg dengan pengaturan thread & kecepatan encoder di bawah."
             } else if (selectedFormat == "WebM") {
-                exportEngineNoticeLabel.visibility = View.VISIBLE
-                exportEngineNoticeLabel.text = "Hardware MediaCodec hanya untuk MP4/MOV Solid; format WebM memakai encoder Software."
+                "Format WebM otomatis memakai CPU FFmpeg (libvpx-vp9) dengan pengaturan di bawah."
             } else {
-                exportEngineNoticeLabel.visibility = View.GONE
+                "Otomatis memprioritaskan Hardware MediaCodec ($selectedFormat Solid), dan beralih ke CPU FFmpeg jika perangkat tidak mendukung."
             }
         }
     }
@@ -4898,26 +4906,24 @@ p{
     }
 
     private fun isPresetActive(name: String): Boolean {
-        if (!::bitrateInput.isInitialized) return false
         val values = when (name) {
-            "Fast" -> listOf("720p", "8", "Fast", "Max")
-            "Balanced" -> listOf("1080p", "12", "Balanced", "Auto")
-            "Quality" -> listOf("4K", "35", "Quality", "Max")
+            "Fast" -> Triple("720p", 8, "Fast" to "Max")
+            "Balanced" -> Triple("1080p", 12, "Balanced" to "Auto")
+            "Quality" -> Triple("4K", 35, "Quality" to "Max")
             else -> return false
         }
-        return selectedResolution == values[0] &&
+        return selectedResolution == values.first &&
             selectedRatio == "16:9" &&
-            selectedFps == "30" &&
-            bitrateInput.text.toString().trim() == values[1] &&
-            selectedRenderSpeed == values[2] &&
-            selectedCpuThreads == values[3] &&
+            selectedFpsValue == 30 &&
+            selectedBitrateMbps == values.second &&
+            selectedRenderSpeed == values.third.first &&
+            selectedCpuThreads == values.third.second &&
             selectedVideoSpeed == "1×" &&
             selectedFormat == "MP4" &&
-            selectedCodec == "Auto"
+            selectedCodec == "H.264"
     }
 
     private fun refreshPresetSelection() {
-        if (!::bitrateInput.isInitialized) return
         for ((name, tiles) in presetTiles) {
             val active = isPresetActive(name)
             val backgroundColor = if (active) accentDim else cardColor
@@ -4965,7 +4971,8 @@ p{
         }
         selectedResolution = preset.first
         selectedRatio = "16:9"
-        selectedFps = preset.second.toString()
+        selectedFpsValue = preset.second.coerceIn(1, 60)
+        selectedBitrateMbps = preset.third.coerceIn(1, 100)
         selectedRenderSpeed = when (name) {
             "Fast" -> "Fast"
             "Quality" -> "Quality"
@@ -4974,19 +4981,23 @@ p{
         selectedVideoSpeed = "1×"
         selectedCpuThreads = if (name == "Balanced") "Auto" else "Max"
         selectedFormat = "MP4"
-        selectedCodec = "Auto"
+        selectedCodec = "H.264"
         setChoice("resolution", selectedResolution)
         setChoice("ratio", selectedRatio)
-        setChoice("fps", selectedFps)
         setChoice("renderSpeed", selectedRenderSpeed)
         setChoice("cpuThreads", selectedCpuThreads)
         setChoice("videoSpeed", selectedVideoSpeed)
-        setChoice("bitrate", preset.third.toString())
         setChoice("format", selectedFormat)
-        setChoice("codec", selectedCodec)
-        bitrateInput.setText(preset.third.toString())
-        fpsInput.setText(selectedFps)
+        if (::fpsSlider.isInitialized) {
+            fpsSlider.progress = (selectedFpsValue - 1).coerceIn(0, 59)
+            fpsValueBadge.text = "$selectedFpsValue FPS"
+        }
+        if (::bitrateSlider.isInitialized) {
+            bitrateSlider.progress = (selectedBitrateMbps - 1).coerceIn(0, 99)
+            bitrateValueBadge.text = "$selectedBitrateMbps Mbps"
+        }
         speedInput.setText("1.0")
+        syncExportCapabilityControls()
         updateCustomRows()
         updatePreviewViewport()
         saveProjectSettings()
@@ -5425,9 +5436,6 @@ p{
         if (::customRatioRow.isInitialized) {
             customRatioRow.visibility = if (selectedRatio == "Custom" && selectedResolution != "Custom") View.VISIBLE else View.GONE
         }
-        if (::customFpsRow.isInitialized) {
-            customFpsRow.visibility = if (selectedFps == "Custom") View.VISIBLE else View.GONE
-        }
         if (::customSpeedRow.isInitialized) {
             customSpeedRow.visibility = if (selectedVideoSpeed == "Custom") View.VISIBLE else View.GONE
         }
@@ -5474,14 +5482,13 @@ p{
     }
 
     private fun getFps(): Int {
-        val value = if (selectedFps == "Custom") fpsInput.text.toString().toIntOrNull() ?: 0
-        else selectedFps.toIntOrNull() ?: 0
+        val value = selectedFpsValue.coerceIn(1, 60)
         require(value in 1..60) { "FPS harus 1–60" }
         return value
     }
 
     private fun getBitrate(): Int {
-        val value = bitrateInput.text.toString().toIntOrNull() ?: 0
+        val value = selectedBitrateMbps.coerceIn(1, 100)
         require(value in 1..100) { "Bitrate harus 1–100 Mbps" }
         return value * 1_000_000
     }
@@ -5520,9 +5527,9 @@ p{
 
     private fun getCodec(): String {
         if (selectedFormat == "WebM") return "VP9"
+        if (selectedCodec == "ProRes 4444" && selectedFormat == "MOV") return "ProRes 4444"
         return when (selectedCodec) {
             "H.265" -> "H.265"
-            "VP9" -> "H.264"
             else -> "H.264"
         }
     }
@@ -5666,8 +5673,8 @@ p{
         }
         val preset = getEncodePreset()
         val cpuThreads = getCpuThreads()
-        val forceSoftware = if (isTransparent) true else (selectedRenderEngine == "Software")
-        val forceHardware = if (isTransparent) false else (selectedRenderEngine == "Hardware")
+        val forceSoftware = isTransparent
+        val forceHardware = false
         if (forceHardware && ((outputFormat != "MP4" && outputFormat != "MOV") || codec == "VP9" || codec == "ProRes 4444")) {
             toast("Mode Hardware mendukung MP4 atau MOV (Solid) dengan H.264 atau H.265")
             return
