@@ -15,7 +15,13 @@ import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.StatFs
 import android.view.Surface
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.FFmpegSession
+import com.arthenica.ffmpegkit.ReturnCode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
 import android.webkit.WebView
 import java.io.File
 import java.nio.ByteBuffer
@@ -99,14 +105,17 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             )
         }
 
+        val supportsHardwareContainer = (outputFormat == "MP4" || outputFormat == "MOV") &&
+            codec != "VP9" && codec != "ProRes 4444"
+
         if (forceHardware) {
-            require(outputFormat == "MP4" && codec != "VP9" && codec != "ProRes 4444") {
-                "Mode Hardware saat ini mendukung MP4 dengan H.264 atau H.265. Untuk MOV/WebM/VP9 gunakan Auto atau Software."
+            require(supportsHardwareContainer) {
+                "Mode Hardware mendukung MP4 atau MOV (latar Solid) dengan H.264 atau H.265. Untuk WebM/VP9/Transparan gunakan Auto atau Software."
             }
-            onLog("Engine=Hardware (forced) · software codec and FFmpeg fallback disabled")
+            onLog("Engine=Hardware (forced) · software codec fallback disabled")
             onProgress(0, "Menyiapkan WebView GPU dan MediaCodec hardware…")
             return try {
-                renderHardware(
+                val hwResult = renderHardware(
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
                     onLog = onLog,
                     onProgress = onProgress,
@@ -116,6 +125,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     durationSecondsOverride = durationSecondsOverride,
                     shouldCancel = shouldCancel
                 )
+                finalizeHardwareContainer(hwResult, outputFormat, codec, shouldCancel, onLog, onProgress)
             } catch (cancelled: RenderCancelledException) {
                 throw cancelled
             } catch (hardwareError: Exception) {
@@ -125,7 +135,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             }
         }
 
-        if (outputFormat == "MP4" && codec != "VP9" && codec != "ProRes 4444") {
+        if (supportsHardwareContainer) {
             if (skipHardwarePreflight) {
                 onLog("Engine=Auto · cached hardware profile, skipping probe")
                 onProgress(0, "Hardware siap · mulai render utama")
@@ -166,7 +176,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             onProgress(0, "Preflight berhasil · render utama dikunci ke hardware")
             }
             return try {
-                renderHardware(
+                val hwResult = renderHardware(
                     html, width, height, seconds, fps, mime, bitrate, playbackSpeed,
                     onLog = onLog,
                     onProgress = onProgress,
@@ -176,6 +186,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     durationSecondsOverride = durationSecondsOverride,
                     shouldCancel = shouldCancel
                 )
+                finalizeHardwareContainer(hwResult, outputFormat, codec, shouldCancel, onLog, onProgress)
             } catch (cancelled: RenderCancelledException) {
                 throw cancelled
             } catch (mainRenderError: Exception) {
@@ -196,6 +207,91 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             html, width, height, seconds, fps, codec, bitrate, outputFormat,
             playbackSpeed, encodePreset, cpuThreads, null, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, durationSecondsOverride = durationSecondsOverride, shouldCancel = shouldCancel
         )
+    }
+
+    private fun finalizeHardwareContainer(
+        hwResult: RenderResult,
+        outputFormat: String,
+        codec: String,
+        shouldCancel: () -> Boolean,
+        onLog: (String) -> Unit,
+        onProgress: (Int, String) -> Unit
+    ): RenderResult {
+        if (outputFormat != "MOV") return hwResult
+        val mp4File = hwResult.file
+        if (shouldCancel()) {
+            mp4File.delete()
+            throw RenderCancelledException()
+        }
+        val availableBytes = StatFs(context.cacheDir.absolutePath).availableBytes
+        val neededBytes = mp4File.length() + 16L * 1024L * 1024L
+        if (availableBytes < neededBytes) {
+            mp4File.delete()
+            throw IllegalStateException("Storage sementara tidak cukup untuk membungkus MOV.")
+        }
+        val movFile = File(context.cacheDir, "danzku-hw-" + System.currentTimeMillis() + ".mov")
+        val args = mutableListOf(
+            "-hide_banner", "-y", "-loglevel", "warning",
+            "-i", mp4File.absolutePath,
+            "-c:v", "copy",
+            "-an"
+        )
+        if (codec == "H.265") {
+            args.addAll(listOf("-tag:v", "hvc1"))
+        }
+        args.addAll(listOf("-f", "mov", "-movflags", "+faststart", movFile.absolutePath))
+        onLog("Hybrid MOV remux: " + args.joinToString(" "))
+        onProgress(98, "Membungkus container MOV (-c:v copy)…")
+
+        val done = CountDownLatch(1)
+        val resultRef = AtomicReference<FFmpegSession?>(null)
+        val lastLog = AtomicReference("")
+        val session = FFmpegKit.executeWithArgumentsAsync(
+            args.toTypedArray(),
+            { completed ->
+                resultRef.set(completed)
+                done.countDown()
+            },
+            { log ->
+                val msg = log.message
+                if (!msg.isNullOrBlank()) {
+                    lastLog.set(msg)
+                    onLog(msg.trimEnd())
+                }
+            },
+            { }
+        )
+
+        val deadlineMs = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(5)
+        try {
+            while (!done.await(200, TimeUnit.MILLISECONDS)) {
+                if (shouldCancel()) {
+                    FFmpegKit.cancel(session.sessionId)
+                    throw RenderCancelledException()
+                }
+                if (System.currentTimeMillis() >= deadlineMs) {
+                    FFmpegKit.cancel(session.sessionId)
+                    throw IllegalStateException("Remux MOV melebihi 5 menit dan dihentikan")
+                }
+            }
+            if (shouldCancel()) throw RenderCancelledException()
+            val finished = resultRef.get() ?: throw IllegalStateException("FFmpeg remux MOV tidak mengembalikan sesi")
+            if (!ReturnCode.isSuccess(finished.returnCode) || !movFile.exists() || movFile.length() < 1024L) {
+                val detail = finished.failStackTrace ?: lastLog.get()
+                throw IllegalStateException("Remux MOV gagal (code " + finished.returnCode + "): " + detail.take(300))
+            }
+            mp4File.delete()
+            onProgress(100, "Render MOV hardware selesai")
+            return hwResult.copy(
+                file = movFile,
+                outputFormat = "MOV",
+                encoderName = hwResult.encoderName + " → MOV remux"
+            )
+        } catch (t: Throwable) {
+            mp4File.delete()
+            movFile.delete()
+            throw t
+        }
     }
 
     private fun renderHardware(

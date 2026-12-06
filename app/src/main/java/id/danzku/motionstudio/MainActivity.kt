@@ -1175,10 +1175,14 @@ p{
         }
         if (isBatchExportMode) {
             renderExportBatchList()
-        } else if (::renderButton.isInitialized && !renderInProgress) {
-            renderButton.text = "Render video di HP"
-            renderButton.isEnabled = true
-            renderButton.alpha = 1f
+        } else {
+            selectedRenderEngine = prefs.getString("render_engine", "Auto") ?: "Auto"
+            setChoice("renderEngine", selectedRenderEngine)
+            if (::renderButton.isInitialized && !renderInProgress) {
+                renderButton.text = "Render video di HP"
+                renderButton.isEnabled = true
+                renderButton.alpha = 1f
+            }
         }
         syncExportCapabilityControls()
     }
@@ -1276,19 +1280,19 @@ p{
                 iconRes = R.drawable.ic_film,
                 onNeutral = {
                     startBatchRenderQueue(
-                        selectedQueue, true, fps, selectedFormat, selectedRenderEngine,
+                        selectedQueue, true, fps, selectedFormat, "Auto",
                         transparentFallbackFormat = "MOV"
                     )
                 }
             ) {
                 startBatchRenderQueue(
-                    selectedQueue, true, fps, selectedFormat, selectedRenderEngine,
+                    selectedQueue, true, fps, selectedFormat, "Auto",
                     transparentFallbackFormat = "WebM"
                 )
             }
             return
         }
-        startBatchRenderQueue(selectedQueue, true, fps, selectedFormat, selectedRenderEngine)
+        startBatchRenderQueue(selectedQueue, true, fps, selectedFormat, "Auto")
     }
 
     private fun resolveSizeForSettings(cfg: MotionProjectSettings): Pair<Int, Int> {
@@ -4586,16 +4590,26 @@ p{
         }
 
         if (groupButtons.containsKey("renderEngine")) {
-            val allowHardware = !singleTransparent && selectedFormat == "MP4"
-            setGroupOptionEnabled("renderEngine", "Auto", !singleTransparent)
-            setGroupOptionEnabled("renderEngine", "Hardware", allowHardware)
-            setGroupOptionEnabled("renderEngine", "Software", true)
-            if (singleTransparent && selectedRenderEngine != "Software") {
-                selectedRenderEngine = "Software"
-                setChoice("renderEngine", "Software")
-            } else if (!allowHardware && selectedRenderEngine == "Hardware") {
-                selectedRenderEngine = "Auto"
-                setChoice("renderEngine", "Auto")
+            if (isBatchExportMode) {
+                setGroupOptionEnabled("renderEngine", "Auto", true)
+                setGroupOptionEnabled("renderEngine", "Hardware", false)
+                setGroupOptionEnabled("renderEngine", "Software", false)
+                if (selectedRenderEngine != "Auto") {
+                    selectedRenderEngine = "Auto"
+                    setChoice("renderEngine", "Auto")
+                }
+            } else {
+                val allowHardware = !singleTransparent && (selectedFormat == "MP4" || selectedFormat == "MOV")
+                setGroupOptionEnabled("renderEngine", "Auto", !singleTransparent)
+                setGroupOptionEnabled("renderEngine", "Hardware", allowHardware)
+                setGroupOptionEnabled("renderEngine", "Software", true)
+                if (singleTransparent && selectedRenderEngine != "Software") {
+                    selectedRenderEngine = "Software"
+                    setChoice("renderEngine", "Software")
+                } else if (!allowHardware && selectedRenderEngine == "Hardware") {
+                    selectedRenderEngine = "Auto"
+                    setChoice("renderEngine", "Auto")
+                }
             }
         }
 
@@ -4615,12 +4629,15 @@ p{
             }
         }
         if (::exportEngineNoticeLabel.isInitialized) {
-            if (singleTransparent) {
+            if (isBatchExportMode) {
+                exportEngineNoticeLabel.visibility = View.VISIBLE
+                exportEngineNoticeLabel.text = "Batch ZIP dikunci ke mode Auto: file solid H.264/H.265 memakai Hardware (fallback Software jika perlu), sedangkan file transparan & WebM otomatis memakai Software."
+            } else if (singleTransparent) {
                 exportEngineNoticeLabel.visibility = View.VISIBLE
                 exportEngineNoticeLabel.text = "Mode Transparan wajib memakai Software CPU (Auto & Hardware dinonaktifkan)."
-            } else if (selectedFormat != "MP4") {
+            } else if (selectedFormat == "WebM") {
                 exportEngineNoticeLabel.visibility = View.VISIBLE
-                exportEngineNoticeLabel.text = "Hardware MediaCodec hanya untuk MP4; format $selectedFormat memakai encoder Software."
+                exportEngineNoticeLabel.text = "Hardware MediaCodec hanya untuk MP4/MOV Solid; format WebM memakai encoder Software."
             } else {
                 exportEngineNoticeLabel.visibility = View.GONE
             }
@@ -5411,8 +5428,8 @@ p{
         val cpuThreads = getCpuThreads()
         val forceSoftware = if (isTransparent) true else (selectedRenderEngine == "Software")
         val forceHardware = if (isTransparent) false else (selectedRenderEngine == "Hardware")
-        if (forceHardware && (outputFormat != "MP4" || codec == "VP9" || codec == "ProRes 4444")) {
-            toast("Mode Hardware hanya mendukung MP4 dengan H.264 atau H.265")
+        if (forceHardware && ((outputFormat != "MP4" && outputFormat != "MOV") || codec == "VP9" || codec == "ProRes 4444")) {
+            toast("Mode Hardware mendukung MP4 atau MOV (Solid) dengan H.264 atau H.265")
             return
         }
         val previewWasPlaying = previewIsPlaying
