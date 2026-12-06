@@ -2783,7 +2783,7 @@ p{
             }
         }
         val batchTop = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-        batchTop.addView(cardHeader(R.drawable.ic_film, "Antrean HTML (.ZIP)", null), LinearLayout.LayoutParams(0, -2, 1f))
+        batchTop.addView(cardHeader(R.drawable.ic_film, "Antrean HTML (.ZIP)", ""), LinearLayout.LayoutParams(0, -2, 1f))
         batchTop.addView(spaceWidth(8))
         val repickZipBtn = compactPillButton("Ganti ZIP").apply {
             setOnClickListener { pickBatchZipFile() }
