@@ -1356,6 +1356,140 @@ p{
         dialog.show()
     }
 
+    private fun showBatchTransparentFormatSheet(
+        selectedQueue: List<BatchHtmlItem>,
+        transparentCount: Int,
+        fps: Int
+    ) {
+        val solidCount = selectedQueue.size - transparentCount
+        val subtitle = if (solidCount > 0) {
+            "$transparentCount dari ${selectedQueue.size} file memakai latar Transparan (MP4 tidak mendukung alpha). File solid tetap diekspor sebagai MP4."
+        } else {
+            "Semua ($transparentCount) file memakai latar Transparan, sedangkan MP4 tidak mendukung alpha."
+        }
+
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(170, 2, 4, 10))
+            setOnClickListener { dialog.dismiss() }
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(22))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadii = floatArrayOf(
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(1), strokeColor)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+        sheet.addView(View(this).apply { background = rounded(strokeColor, 4) },
+            LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(14)
+            }
+        )
+        val header = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        val iconBox = FrameLayout(this).apply {
+            background = bordered(accentDim, 11, accentLine)
+        }
+        iconBox.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_film)
+            imageTintList = ColorStateList.valueOf(accentEnd)
+        }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        header.addView(iconBox, LinearLayout.LayoutParams(dp(38), dp(38)))
+        header.addView(spaceWidth(12))
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(label("Pilih Format Transparan", 16, textPrimary, true))
+        titleCol.addView(space(2))
+        titleCol.addView(label("Alpha Channel Export", 10, accentEnd, true))
+        header.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
+        sheet.addView(header)
+        sheet.addView(space(10))
+        sheet.addView(label(subtitle, 12, textSecondary, false).apply {
+            setLineSpacing(dp(3).toFloat(), 1.0f)
+        })
+        sheet.addView(space(14))
+
+        fun addFormatOptionCard(
+            title: String,
+            badge: String,
+            desc: String,
+            highlighted: Boolean,
+            formatChoice: String
+        ) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(13), dp(14), dp(13))
+                background = ripple(
+                    bordered(
+                        if (highlighted) accentDim else fieldColor,
+                        14,
+                        if (highlighted) accentLine else strokeColor
+                    ),
+                    14
+                )
+                isClickable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    startBatchRenderQueue(
+                        selectedQueue, true, fps, selectedFormat, "Auto",
+                        transparentFallbackFormat = formatChoice
+                    )
+                }
+            }
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val top = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+            top.addView(label(title, 14, textPrimary, true))
+            top.addView(spaceWidth(8))
+            top.addView(label(badge, 9, if (highlighted) Color.WHITE else accentEnd, true).apply {
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                background = rounded(if (highlighted) accent else accentDim, 6)
+            })
+            col.addView(top)
+            col.addView(space(4))
+            col.addView(label(desc, 11, textSecondary, false).apply {
+                setLineSpacing(dp(2).toFloat(), 1.0f)
+            })
+            row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(spaceWidth(10))
+            row.addView(label("›", 18, if (highlighted) accentEnd else textSecondary, true))
+            sheet.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        addFormatOptionCard(
+            title = "WebM (VP9 Alpha)",
+            badge = "RINGAN",
+            desc = "Ukuran file hemat, cocok untuk web, OBS & overlay ringan.",
+            highlighted = true,
+            formatChoice = "WebM"
+        )
+        sheet.addView(space(10))
+        addFormatOptionCard(
+            title = "MOV (ProRes 4444)",
+            badge = "STUDIO",
+            desc = "Kualitas lossless untuk After Effects, Premiere & Adobe Stock.",
+            highlighted = false,
+            formatChoice = "MOV"
+        )
+        sheet.addView(space(14))
+        val cancelBtn = button("Batal", false).apply {
+            setOnClickListener { dialog.dismiss() }
+        }
+        sheet.addView(cancelBtn, LinearLayout.LayoutParams(-1, dp(44)))
+
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        dialog.setContentView(root)
+        dialog.window?.setLayout(-1, -1)
+        dialog.show()
+    }
+
     private fun triggerBatchRenderFromExportPage() {
         if (renderInProgress) return
         val selectedQueue = currentBatchItems.filter { it.selected }
@@ -1386,31 +1520,7 @@ p{
         }
         val transparentCount = selectedQueue.count { (it.settings?.backgroundMode ?: "Transparent") == "Transparent" }
         if (selectedFormat == "MP4" && transparentCount > 0) {
-            val solidCount = selectedQueue.size - transparentCount
-            val msg = if (solidCount > 0) {
-                "$transparentCount dari ${selectedQueue.size} file HTML di ZIP memakai latar Transparan, sedangkan MP4 tidak mendukung transparansi (alpha).\n\nPilih format untuk file transparan (file berlatar solid tetap diekspor sebagai MP4):"
-            } else {
-                "Semua ($transparentCount) file HTML yang dipilih memakai latar Transparan, sedangkan MP4 tidak mendukung transparansi (alpha).\n\nPilih format output yang mendukung alpha:"
-            }
-            showAppDialog(
-                title = "Latar Transparan Terdeteksi",
-                message = msg,
-                positiveText = "WebM (VP9)",
-                negativeText = "Batal",
-                neutralText = "MOV (ProRes 4444)",
-                iconRes = R.drawable.ic_film,
-                onNeutral = {
-                    startBatchRenderQueue(
-                        selectedQueue, true, fps, selectedFormat, "Auto",
-                        transparentFallbackFormat = "MOV"
-                    )
-                }
-            ) {
-                startBatchRenderQueue(
-                    selectedQueue, true, fps, selectedFormat, "Auto",
-                    transparentFallbackFormat = "WebM"
-                )
-            }
+            showBatchTransparentFormatSheet(selectedQueue, transparentCount, fps)
             return
         }
         startBatchRenderQueue(selectedQueue, true, fps, selectedFormat, "Auto")
@@ -3454,32 +3564,13 @@ p{
         })
         root.addView(space(18))
 
-        val actions = horizontal().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-        if (!neutralText.isNullOrBlank()) {
-            val neutralBtn = button(neutralText, false).apply {
-                textSize = 12f
-                setPadding(dp(12), 0, dp(12), 0)
-                setOnClickListener {
-                    dialog.dismiss()
-                    onNeutral?.invoke()
-                }
-            }
-            actions.addView(neutralBtn, LinearLayout.LayoutParams(-2, dp(40)))
-            actions.addView(spaceWidth(8))
-        }
-        if (!negativeText.isNullOrBlank()) {
-            val negBtn = button(negativeText, false).apply {
-                textSize = 12f
-                setPadding(dp(14), 0, dp(14), 0)
-                setOnClickListener { dialog.dismiss() }
-            }
-            actions.addView(negBtn, LinearLayout.LayoutParams(-2, dp(40)))
-            actions.addView(spaceWidth(8))
-        }
+        val stackVertically = !neutralText.isNullOrBlank() ||
+            positiveText.length > 14 || (negativeText?.length ?: 0) > 14
         val posBtn = Button(this).apply {
             text = positiveText
             isAllCaps = false
-            textSize = 12f
+            textSize = 12.5f
+            maxLines = 1
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             setPadding(dp(16), 0, dp(16), 0)
@@ -3489,8 +3580,46 @@ p{
                 onPositive?.invoke()
             }
         }
-        actions.addView(posBtn, LinearLayout.LayoutParams(-2, dp(40)))
-        root.addView(actions, LinearLayout.LayoutParams(-1, -2))
+        if (stackVertically) {
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(posBtn, LinearLayout.LayoutParams(-1, dp(44)))
+            if (!neutralText.isNullOrBlank()) {
+                col.addView(space(8))
+                val neutralBtn = button(neutralText, false).apply {
+                    textSize = 12.5f
+                    maxLines = 1
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onNeutral?.invoke()
+                    }
+                }
+                col.addView(neutralBtn, LinearLayout.LayoutParams(-1, dp(44)))
+            }
+            if (!negativeText.isNullOrBlank()) {
+                col.addView(space(8))
+                val negBtn = button(negativeText, false).apply {
+                    textSize = 12.5f
+                    maxLines = 1
+                    setOnClickListener { dialog.dismiss() }
+                }
+                col.addView(negBtn, LinearLayout.LayoutParams(-1, dp(42)))
+            }
+            root.addView(col, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            val actions = horizontal().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+            if (!negativeText.isNullOrBlank()) {
+                val negBtn = button(negativeText, false).apply {
+                    textSize = 12f
+                    maxLines = 1
+                    setPadding(dp(16), 0, dp(16), 0)
+                    setOnClickListener { dialog.dismiss() }
+                }
+                actions.addView(negBtn, LinearLayout.LayoutParams(-2, dp(42)))
+                actions.addView(spaceWidth(8))
+            }
+            actions.addView(posBtn, LinearLayout.LayoutParams(-2, dp(42)))
+            root.addView(actions, LinearLayout.LayoutParams(-1, -2))
+        }
 
         dialog.setContentView(root)
         dialog.window?.apply {
