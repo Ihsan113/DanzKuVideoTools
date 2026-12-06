@@ -14,8 +14,18 @@ data class MotionProjectSettings(
     val durationSeconds: Int = 8,
     val backgroundMode: String = "Transparent",
     val backgroundColor: String = "#071321",
-    val playbackSpeed: Double = 1.0
+    val playbackSpeed: Double = 1.0,
+    val trimStartSeconds: Int = 0,
+    val trimEndSeconds: Int = 0
 ) {
+    fun effectiveTrimRange(): Pair<Int, Int> {
+        val dur = durationSeconds.coerceIn(1, 30)
+        val start = trimStartSeconds.coerceIn(0, (dur - 1).coerceAtLeast(0))
+        val rawEnd = if (trimEndSeconds <= 0 || trimEndSeconds > dur) dur else trimEndSeconds
+        val end = rawEnd.coerceIn((start + 1).coerceAtMost(dur), dur)
+        return start to end
+    }
+
     fun toJson(): org.json.JSONObject = org.json.JSONObject()
         .put("schema", "danzku-motion-project")
         .put("version", 1)
@@ -29,6 +39,8 @@ data class MotionProjectSettings(
         .put("backgroundMode", backgroundMode)
         .put("backgroundColor", backgroundColor)
         .put("playbackSpeed", playbackSpeed)
+        .put("trimStartSeconds", trimStartSeconds)
+        .put("trimEndSeconds", trimEndSeconds)
 
     companion object {
         fun fromJson(json: org.json.JSONObject): MotionProjectSettings {
@@ -38,6 +50,10 @@ data class MotionProjectSettings(
             val rawBg = json.optString("backgroundMode", "Transparent").let {
                 if (it.equals("Original", ignoreCase = true)) "Transparent" else it
             }
+            val dur = json.optInt("durationSeconds", 8).coerceIn(1, 30)
+            val tStart = json.optInt("trimStartSeconds", 0).coerceIn(0, (dur - 1).coerceAtLeast(0))
+            val tEndRaw = json.optInt("trimEndSeconds", 0)
+            val tEnd = if (tEndRaw <= 0) 0 else tEndRaw.coerceIn((tStart + 1).coerceAtMost(dur), dur)
             return MotionProjectSettings(
                 resolution = json.optString("resolution", "1080p").takeIf {
                     it in setOf("720p", "1080p", "2K", "4K", "Custom")
@@ -49,14 +65,16 @@ data class MotionProjectSettings(
                 customHeight = json.optInt("customHeight", 1080).coerceIn(320, 7680).let { it - (it % 2) },
                 customRatioNumerator = json.optInt("customRatioNumerator", 16).coerceIn(1, 100),
                 customRatioDenominator = json.optInt("customRatioDenominator", 9).coerceIn(1, 100),
-                durationSeconds = json.optInt("durationSeconds", 8).coerceIn(1, 30),
+                durationSeconds = dur,
                 backgroundMode = rawBg.takeIf {
                     it in setOf("Transparent", "Solid", "Green Screen")
                 } ?: "Transparent",
                 backgroundColor = json.optString("backgroundColor", "#071321").takeIf {
                     it.matches(Regex("^#[0-9A-Fa-f]{6}$"))
                 } ?: "#071321",
-                playbackSpeed = json.optDouble("playbackSpeed", 1.0).coerceIn(0.25, 4.0)
+                playbackSpeed = json.optDouble("playbackSpeed", 1.0).coerceIn(0.25, 4.0),
+                trimStartSeconds = tStart,
+                trimEndSeconds = tEnd
             )
         }
     }

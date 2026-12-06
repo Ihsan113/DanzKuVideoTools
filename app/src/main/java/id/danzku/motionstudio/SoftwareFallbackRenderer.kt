@@ -41,6 +41,7 @@ class SoftwareFallbackRenderer(
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit,
         transparent: Boolean = false,
+        startOffsetSeconds: Double = 0.0,
         shouldCancel: () -> Boolean = { false }
     ): RenderResult {
         require(seconds in 1..30) { "Durasi harus 1–30 detik" }
@@ -158,7 +159,7 @@ class SoftwareFallbackRenderer(
 
                 // Preserve last frame content on static reuse when using ping-pong bitmaps.
                 val previousBitmap = if (index > 0 && bitmaps.size > 1) bitmaps[(index - 1) % bitmaps.size] else null
-                val animationTime = index.toDouble() / fps * playbackSpeed
+                val animationTime = startOffsetSeconds + index.toDouble() / fps * playbackSpeed
                 val capture: ImageReaderCaptureMetrics = if (gpuFrameCapture != null) {
                     try {
                         val metrics = gpuFrameCapture!!.captureFrame(animationTime, writeBitmap, frameIndex = index)

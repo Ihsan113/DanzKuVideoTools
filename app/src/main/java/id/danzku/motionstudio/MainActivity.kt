@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private lateinit var editorCanvasSummary: TextView
     private var previewFullscreenDialog: Dialog? = null
     private var fullscreenPlayPauseButton: android.widget.ImageButton? = null
+    private var activeSheetPlayPauseButton: android.widget.ImageButton? = null
     private var fullscreenTimeLabel: TextView? = null
     private var fullscreenSeekBar: android.widget.SeekBar? = null
     private lateinit var editor: EditText
@@ -158,6 +159,17 @@ class MainActivity : Activity() {
     private lateinit var overlayCancelButton: Button
     @Volatile private var renderCancelRequested = false
     private var lastSyncedEditorSettingsRaw: String? = null
+    private lateinit var safeZoneOverlay: SafeZoneOverlayView
+    private lateinit var trimStartSeek: android.widget.SeekBar
+    private lateinit var trimEndSeek: android.widget.SeekBar
+    private lateinit var trimRangeLabel: TextView
+    private lateinit var savedSwatchesRow: LinearLayout
+    private lateinit var previewZoomButton: TextView
+    private lateinit var previewGuideButton: TextView
+    private var previewZoomScale = 1f
+    private var previewPanX = 0f
+    private var previewPanY = 0f
+    private var pendingExportHtml: String = ""
     private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
@@ -365,7 +377,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.4", 10, textSecondary, true).apply {
+        val version = label("v0.11.6", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -791,18 +803,33 @@ p{
     }
 
     private fun applySettingsSnapshot(snapshot: MotionProjectSettings) {
+        val prevBgMode = selectedBackgroundMode
+        val prevBgColor = selectedBackgroundColor
         projectSettings = snapshot
         selectedResolution = snapshot.resolution
         selectedRatio = snapshot.aspectRatio
         selectedBackgroundMode = snapshot.backgroundMode
         selectedBackgroundColor = snapshot.backgroundColor
         selectedVideoSpeed = speedChoiceFor(snapshot.playbackSpeed)
+
+        if (::speedInput.isInitialized) speedInput.clearFocus()
+        if (::backgroundHexInput.isInitialized) backgroundHexInput.clearFocus()
+        if (::customWidth.isInitialized) customWidth.clearFocus()
+        if (::customHeight.isInitialized) customHeight.clearFocus()
+        if (::ratioNumerator.isInitialized) ratioNumerator.clearFocus()
+        if (::ratioDenominator.isInitialized) ratioDenominator.clearFocus()
+
         syncSharedProjectControls()
         updateCustomRows()
         updateBackgroundControls()
+        updateTimelineDuration()
         updatePreviewViewport()
         updateExportProjectSummary()
-        applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
+        if (prevBgMode != selectedBackgroundMode || prevBgColor != selectedBackgroundColor) {
+            refreshPreview(currentPreviewPositionMs(), previewIsPlaying)
+        } else {
+            applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
+        }
         prefs.edit().putString("project_settings", snapshot.toJson().toString()).apply()
         saveCurrentDraft(refreshUi = false)
     }
@@ -837,8 +864,20 @@ p{
             gravity = Gravity.CENTER_HORIZONTAL
             bottomMargin = dp(10)
         })
-        val header = horizontal()
-        header.addView(spaceWidth(40))
+        val header = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        val sheetPlayBtn = android.widget.ImageButton(this).apply {
+            setImageResource(if (previewIsPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+            imageTintList = ColorStateList.valueOf(textPrimary)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = ripple(bordered(fieldColor, 10, strokeColor), 10)
+            contentDescription = "Putar atau jeda preview"
+            setOnClickListener {
+                if (previewIsPlaying) pausePreview() else playPreview()
+            }
+        }
+        activeSheetPlayPauseButton = sheetPlayBtn
+        header.addView(sheetPlayBtn, LinearLayout.LayoutParams(dp(40), dp(34)))
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -885,6 +924,7 @@ p{
         }
         dialog.setOnDismissListener {
             (sheetBody.parent as? ViewGroup)?.removeView(sheetBody)
+            if (activeSheetPlayPauseButton == sheetPlayBtn) activeSheetPlayPauseButton = null
             if (activeEditorSheet == dialog) activeEditorSheet = null
             if (!committed && projectSettings != snapshotBefore) {
                 applySettingsSnapshot(snapshotBefore)
@@ -1241,6 +1281,7 @@ p{
             previewPlayPauseButton.setImageResource(iconRes)
         }
         fullscreenPlayPauseButton?.setImageResource(iconRes)
+        activeSheetPlayPauseButton?.setImageResource(iconRes)
     }
 
     private fun refreshRatioCardTiles() {
@@ -1352,6 +1393,8 @@ p{
             clipToOutline = true
         }
         previewViewport.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        safeZoneOverlay = SafeZoneOverlayView(this)
+        previewViewport.addView(safeZoneOverlay, FrameLayout.LayoutParams(-1, -1))
         previewStage.addView(
             previewViewport,
             FrameLayout.LayoutParams(dp(320), dp(180), Gravity.CENTER)
@@ -1359,6 +1402,31 @@ p{
         previewStage.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 updatePreviewViewport()
+            }
+        }
+        var panLastX = 0f
+        var panLastY = 0f
+        previewStage.setOnTouchListener { _, ev ->
+            if (previewZoomScale <= 1f) return@setOnTouchListener false
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    panLastX = ev.rawX
+                    panLastY = ev.rawY
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - panLastX
+                    val dy = ev.rawY - panLastY
+                    panLastX = ev.rawX
+                    panLastY = ev.rawY
+                    val maxX = (previewViewport.width * (previewZoomScale - 1f)) * 0.5f
+                    val maxY = (previewViewport.height * (previewZoomScale - 1f)) * 0.5f
+                    previewPanX = (previewPanX + dx).coerceIn(-maxX, maxX)
+                    previewPanY = (previewPanY + dy).coerceIn(-maxY, maxY)
+                    applyPreviewZoomTransform()
+                    true
+                }
+                else -> false
             }
         }
         previewStage.post { updatePreviewViewport() }
@@ -1407,6 +1475,13 @@ p{
         updateUndoRedoButtons()
 
         transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val stepBackBtn = smallTextButton("‹1F").apply {
+            textSize = 11f
+            contentDescription = "Mundur 1 frame"
+            setOnClickListener { stepPreviewFrame(-1) }
+        }
+        transportRow.addView(stepBackBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
+        transportRow.addView(spaceWidth(6))
         previewPlayPauseButton = android.widget.ImageButton(this).apply {
             setImageResource(R.drawable.ic_play)
             imageTintList = ColorStateList.valueOf(accentOn)
@@ -1418,8 +1493,30 @@ p{
                 if (previewIsPlaying) pausePreview() else playPreview()
             }
         }
-        transportRow.addView(previewPlayPauseButton, LinearLayout.LayoutParams(dp(44), dp(40)))
+        transportRow.addView(previewPlayPauseButton, LinearLayout.LayoutParams(dp(42), dp(38)))
+        transportRow.addView(spaceWidth(6))
+        val stepFwdBtn = smallTextButton("1F›").apply {
+            textSize = 11f
+            contentDescription = "Maju 1 frame"
+            setOnClickListener { stepPreviewFrame(1) }
+        }
+        transportRow.addView(stepFwdBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
         transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+
+        previewZoomButton = smallTextButton("1×").apply {
+            textSize = 11f
+            contentDescription = "Zoom preview"
+            setOnClickListener { cyclePreviewZoom() }
+        }
+        transportRow.addView(previewZoomButton, LinearLayout.LayoutParams(dp(36), dp(34)))
+        transportRow.addView(spaceWidth(5))
+        previewGuideButton = smallTextButton("Grid").apply {
+            textSize = 10f
+            contentDescription = "Garis bantu komposisi"
+            setOnClickListener { cycleSafeZoneMode() }
+        }
+        transportRow.addView(previewGuideButton, LinearLayout.LayoutParams(dp(44), dp(34)))
+        transportRow.addView(spaceWidth(5))
 
         val fullscreen = android.widget.ImageButton(this).apply {
             setImageResource(R.drawable.ic_maximize)
@@ -1649,6 +1746,19 @@ p{
         }
         solidColorSection.addView(space(8))
         solidColorSection.addView(swatches)
+        solidColorSection.addView(space(12))
+        val savedHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        savedHeader.addView(label("Warna tersimpan", 10, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val saveSwatchBtn = smallTextButton("+ Simpan").apply {
+            textSize = 10.5f
+            setOnClickListener { saveCurrentColorSwatch() }
+        }
+        savedHeader.addView(saveSwatchBtn, LinearLayout.LayoutParams(dp(74), dp(28)))
+        solidColorSection.addView(savedHeader)
+        solidColorSection.addView(space(6))
+        savedSwatchesRow = horizontal()
+        solidColorSection.addView(savedSwatchesRow)
+        refreshSavedSwatchesRow()
         syncBgSectionVisibility()
         bgSheetBody.addView(solidColorSection)
         backgroundHexInput.addTextChangedListener(projectSettingsWatcher {
@@ -1728,6 +1838,64 @@ p{
         speedTicks.addView(label("1.0×", 10, textSecondary, false).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
         speedTicks.addView(label("4.0×", 10, textSecondary, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 1f))
         timeSheetBody.addView(speedTicks)
+        timeSheetBody.addView(space(16))
+
+        val trimHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        trimHeader.addView(label("Rentang trim render", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val resetTrimBtn = smallTextButton("Penuh").apply {
+            textSize = 10f
+            setOnClickListener {
+                if (::trimStartSeek.isInitialized) trimStartSeek.progress = 0
+                if (::trimEndSeek.isInitialized) trimEndSeek.progress = (getDurationSeconds() - 1).coerceAtLeast(0)
+                saveProjectSettings()
+            }
+        }
+        trimHeader.addView(resetTrimBtn, LinearLayout.LayoutParams(dp(56), dp(26)))
+        timeSheetBody.addView(trimHeader)
+        timeSheetBody.addView(space(4))
+        val initRange = projectSettings.effectiveTrimRange()
+        trimRangeLabel = label(
+            "Render: ${initRange.second - initRange.first} detik (${initRange.first}s – ${initRange.second}s)",
+            11, accentEnd, true
+        )
+        timeSheetBody.addView(trimRangeLabel)
+        timeSheetBody.addView(space(4))
+        timeSheetBody.addView(label("Mulai (detik)", 10, textSecondary, false))
+        trimStartSeek = android.widget.SeekBar(this).apply {
+            max = (projectSettings.durationSeconds - 1).coerceAtLeast(0)
+            progress = initRange.first
+            progressTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(textPrimary)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        if (::trimEndSeek.isInitialized && trimEndSeek.progress < p) trimEndSeek.progress = p
+                        saveProjectSettings()
+                    }
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+            })
+        }
+        timeSheetBody.addView(trimStartSeek)
+        timeSheetBody.addView(label("Selesai (detik)", 10, textSecondary, false))
+        trimEndSeek = android.widget.SeekBar(this).apply {
+            max = (projectSettings.durationSeconds - 1).coerceAtLeast(0)
+            progress = (initRange.second - 1).coerceAtLeast(0)
+            progressTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(textPrimary)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        if (::trimStartSeek.isInitialized && trimStartSeek.progress > p) trimStartSeek.progress = p
+                        saveProjectSettings()
+                    }
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+            })
+        }
+        timeSheetBody.addView(trimEndSeek)
         updateTimelineDuration()
 
         // Sheet 4: Source HTML
@@ -1767,6 +1935,19 @@ p{
         }
         editorPanel.addView(space(10))
         editorPanel.addView(editor, LinearLayout.LayoutParams(-1, dp(200)))
+        val exportCodeRow = horizontal()
+        val copySyncedBtn = smallTextButton("Salin tersinkron").apply {
+            setOnClickListener { copySyncedHtml() }
+        }
+        val saveHtmlBtn = smallTextButton("Simpan .html").apply {
+            setOnClickListener { exportSyncedHtml() }
+        }
+        exportCodeRow.addView(copySyncedBtn, LinearLayout.LayoutParams(0, dp(38), 1f))
+        exportCodeRow.addView(spaceWidth(8))
+        exportCodeRow.addView(saveHtmlBtn, LinearLayout.LayoutParams(0, dp(38), 1f))
+        editorPanel.addView(space(8))
+        editorPanel.addView(exportCodeRow)
+
         val editorActions = horizontal()
         val update = button("Terapkan ke preview", true)
         update.setOnClickListener {
@@ -2162,8 +2343,13 @@ p{
         }
         val ratioLabel = if (selectedResolution == "Custom") "Custom" else selectedRatio
         val speedLabel = try { "${getPlaybackSpeed()}×" } catch (_: Throwable) { "${projectSettings.playbackSpeed}×" }
+        val trimRange = projectSettings.effectiveTrimRange()
+        val dur = getDurationSeconds()
+        val durText = if (trimRange.first > 0 || trimRange.second < dur) {
+            "${trimRange.second - trimRange.first}s (${trimRange.first}–${trimRange.second}s)"
+        } else "$dur detik"
         exportProjectSummary.text =
-            "$selectedResolution ($ratioLabel) · $sizeText · ${getDurationSeconds()} detik · $speedLabel · $selectedBackgroundMode"
+            "$selectedResolution ($ratioLabel) · $sizeText · $durText · $speedLabel · $selectedBackgroundMode"
     }
 
     private fun buildProjectsPage(): ScrollView {
@@ -2304,7 +2490,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.4")
+        infoRow(app, "Versi", "0.11.6")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -3889,7 +4075,12 @@ p{
             durationSeconds = (durationSeek.progress + 1).coerceIn(1, 30),
             backgroundMode = selectedBackgroundMode,
             backgroundColor = safeColor,
-            playbackSpeed = safeSpeed
+            playbackSpeed = safeSpeed,
+            trimStartSeconds = if (::trimStartSeek.isInitialized) trimStartSeek.progress.coerceIn(0, (durationSeek.progress).coerceAtLeast(0)) else projectSettings.trimStartSeconds,
+            trimEndSeconds = if (::trimEndSeek.isInitialized) {
+                val endVal = (trimEndSeek.progress + 1).coerceIn(1, (durationSeek.progress + 1).coerceIn(1, 30))
+                if (endVal >= (durationSeek.progress + 1)) 0 else endVal
+            } else projectSettings.trimEndSeconds
         )
         selectedBackgroundColor = safeColor
         if (updated != projectSettings) {
@@ -3951,6 +4142,18 @@ p{
             if (::ratioDenominator.isInitialized && !ratioDenominator.hasFocus() &&
                 ratioDenominator.text.toString() != projectSettings.customRatioDenominator.toString()
             ) ratioDenominator.setText(projectSettings.customRatioDenominator.toString())
+            val trimRange = projectSettings.effectiveTrimRange()
+            if (::trimStartSeek.isInitialized) {
+                trimStartSeek.max = (seconds - 1).coerceAtLeast(0)
+                trimStartSeek.progress = trimRange.first.coerceIn(0, trimStartSeek.max)
+            }
+            if (::trimEndSeek.isInitialized) {
+                trimEndSeek.max = (seconds - 1).coerceAtLeast(0)
+                trimEndSeek.progress = (trimRange.second - 1).coerceIn(0, trimEndSeek.max)
+            }
+            if (::trimRangeLabel.isInitialized) {
+                trimRangeLabel.text = "Render: ${trimRange.second - trimRange.first} detik (${trimRange.first}s – ${trimRange.second}s)"
+            }
 
             updateBackgroundControls()
             if (::backgroundColorPreview.isInitialized) {
@@ -4456,7 +4659,10 @@ p{
             return
         }
 
-        val seconds = getDurationSeconds()
+        resetPreviewZoom()
+        val trimRange = projectSettings.effectiveTrimRange()
+        val seconds = (trimRange.second - trimRange.first).coerceIn(1, 30)
+        val startOffsetSec = trimRange.first.toDouble()
         val isTransparent = selectedBackgroundMode == "Transparent"
         val requestedCodec = getCodec()
         val requestedFormat = selectedFormat
@@ -4505,6 +4711,7 @@ p{
                     forceSoftware = forceSoftware,
                     forceHardware = forceHardware,
                     transparent = isTransparent,
+                    startOffsetSeconds = startOffsetSec,
                     shouldCancel = { renderCancelRequested },
                     onLog = { line -> appendRenderLog(line) }
                 ) { percent, detail ->
@@ -4668,7 +4875,196 @@ p{
                     toast("Gagal menyimpan log: " + (error.message ?: "unknown"))
                 }
             }
+            4104 -> {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { output ->
+                        output.write(pendingExportHtml.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Tidak bisa membuka file tujuan")
+                    toast("File HTML tersinkron berhasil disimpan")
+                } catch (error: Throwable) {
+                    toast("Gagal menyimpan HTML: " + (error.message ?: "unknown"))
+                }
+            }
         }
+    }
+
+    private fun stepPreviewFrame(direction: Int) {
+        if (previewIsPlaying) pausePreview()
+        val fps = try { getFps().coerceIn(1, 60) } catch (_: Throwable) { 30 }
+        val stepMs = (1000.0 / fps).toInt().coerceAtLeast(16)
+        val durMs = getDurationSeconds() * 1000
+        val targetMs = (currentPreviewPositionMs() + direction * stepMs).coerceIn(0, durMs)
+        pausePreviewAt(targetMs)
+    }
+
+    private fun applyPreviewZoomTransform() {
+        if (!::previewViewport.isInitialized) return
+        previewViewport.scaleX = previewZoomScale
+        previewViewport.scaleY = previewZoomScale
+        previewViewport.translationX = if (previewZoomScale > 1f) previewPanX else 0f
+        previewViewport.translationY = if (previewZoomScale > 1f) previewPanY else 0f
+        if (::previewZoomButton.isInitialized) {
+            val lbl = when (previewZoomScale) {
+                1.5f -> "1.5×"
+                2f -> "2×"
+                else -> "1×"
+            }
+            previewZoomButton.text = lbl
+            previewZoomButton.setTextColor(if (previewZoomScale > 1f) accentEnd else textPrimary)
+        }
+    }
+
+    private fun cyclePreviewZoom() {
+        previewZoomScale = when (previewZoomScale) {
+            1f -> 1.5f
+            1.5f -> 2f
+            else -> 1f
+        }
+        if (previewZoomScale <= 1f) {
+            previewPanX = 0f
+            previewPanY = 0f
+        }
+        applyPreviewZoomTransform()
+    }
+
+    private fun resetPreviewZoom() {
+        previewZoomScale = 1f
+        previewPanX = 0f
+        previewPanY = 0f
+        applyPreviewZoomTransform()
+    }
+
+    private fun cycleSafeZoneMode() {
+        if (!::safeZoneOverlay.isInitialized) return
+        val modes = SafeZoneOverlayView.Mode.values()
+        val next = modes[(safeZoneOverlay.mode.ordinal + 1) % modes.size]
+        safeZoneOverlay.mode = next
+        if (::previewGuideButton.isInitialized) {
+            previewGuideButton.text = when (next) {
+                SafeZoneOverlayView.Mode.OFF -> "Grid"
+                SafeZoneOverlayView.Mode.GRID -> "1/3"
+                SafeZoneOverlayView.Mode.REELS -> "9:16"
+                SafeZoneOverlayView.Mode.TITLE -> "16:9"
+            }
+            previewGuideButton.setTextColor(if (next == SafeZoneOverlayView.Mode.OFF) textPrimary else accentEnd)
+        }
+        toast("Guide: ${next.label}")
+    }
+
+    private fun readSavedSwatches(): MutableList<String> {
+        val raw = prefs.getString("saved_bg_swatches", "[]") ?: "[]"
+        return try {
+            val arr = org.json.JSONArray(raw)
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val c = arr.optString(i, "")
+                if (c.matches(Regex("^#[0-9A-Fa-f]{6}$"))) list.add(c.uppercase())
+            }
+            list
+        } catch (_: Throwable) {
+            mutableListOf()
+        }
+    }
+
+    private fun saveCurrentColorSwatch() {
+        val hex = (normalizeHexColor(selectedBackgroundColor) ?: return).uppercase()
+        val list = readSavedSwatches()
+        list.remove(hex)
+        list.add(0, hex)
+        while (list.size > 6) list.removeAt(list.lastIndex)
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(it) }
+        prefs.edit().putString("saved_bg_swatches", arr.toString()).apply()
+        refreshSavedSwatchesRow()
+        toast("Warna $hex disimpan")
+    }
+
+    private fun refreshSavedSwatchesRow() {
+        if (!::savedSwatchesRow.isInitialized) return
+        savedSwatchesRow.removeAllViews()
+        val list = readSavedSwatches()
+        if (list.isEmpty()) {
+            savedSwatchesRow.addView(label("Belum ada warna tersimpan · ketuk + Simpan", 10, textSecondary, false))
+            return
+        }
+        list.forEachIndexed { idx, hex ->
+            val chip = View(this).apply {
+                background = GradientDrawable().apply {
+                    setColor(parseProjectColor(hex))
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(1), strokeColor)
+                }
+                isClickable = true
+                setOnClickListener {
+                    selectedBackgroundColor = hex
+                    lastSolidColor = hex
+                    if (::backgroundHexInput.isInitialized) backgroundHexInput.setText(hex)
+                    if (::backgroundColorPreview.isInitialized) backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
+                    if (::bgHsvPicker.isInitialized) bgHsvPicker.setHexColor(hex)
+                    saveProjectSettings()
+                    applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
+                }
+                setOnLongClickListener {
+                    val updated = readSavedSwatches()
+                    updated.remove(hex)
+                    val arr = org.json.JSONArray()
+                    updated.forEach { arr.put(it) }
+                    prefs.edit().putString("saved_bg_swatches", arr.toString()).apply()
+                    refreshSavedSwatchesRow()
+                    toast("Warna $hex dihapus")
+                    true
+                }
+            }
+            savedSwatchesRow.addView(chip, LinearLayout.LayoutParams(0, dp(26), 1f).apply {
+                if (idx > 0) marginStart = dp(6)
+            })
+        }
+        if (list.size < 6) {
+            repeat(6 - list.size) {
+                savedSwatchesRow.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f).apply { marginStart = dp(6) })
+            }
+        }
+    }
+
+    private fun buildCleanSyncedHtml(rawHtml: String): String {
+        val jsonStr = projectSettings.toJson().toString(2)
+        val regex = Regex(
+            """(<script\b[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>)(.*?)(</script>)""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        return if (regex.containsMatchIn(rawHtml)) {
+            regex.replaceFirst(rawHtml) { m -> "${m.groupValues[1]}\n$jsonStr\n${m.groupValues[3]}" }
+        } else {
+            val block = "<script type=\"application/json\" id=\"danzku-project-settings\">\n$jsonStr\n</script>"
+            if (rawHtml.contains("</head>", ignoreCase = true)) {
+                rawHtml.replaceFirst(Regex("</head>", RegexOption.IGNORE_CASE), "$block\n</head>")
+            } else {
+                "$block\n$rawHtml"
+            }
+        }
+    }
+
+    private fun copySyncedHtml() {
+        val raw = if (::editor.isInitialized) editor.text.toString() else ""
+        if (raw.isBlank()) { toast("HTML masih kosong"); return }
+        val synced = buildCleanSyncedHtml(raw)
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("DanzKu HTML", synced))
+        toast("HTML tersinkron disalin")
+    }
+
+    private fun exportSyncedHtml() {
+        val raw = if (::editor.isInitialized) editor.text.toString() else ""
+        if (raw.isBlank()) { toast("HTML masih kosong"); return }
+        pendingExportHtml = buildCleanSyncedHtml(raw)
+        val safeName = currentProjectName.replace(Regex("[^a-zA-Z0-9_-]+"), "_").trim('_').ifEmpty { "danzku_motion" }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/html"
+            putExtra(Intent.EXTRA_TITLE, "$safeName.html")
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, 4104)
     }
 
     private fun buildResponsivePrompt(templateName: String, customIdea: String = ""): String {
@@ -4884,7 +5280,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.4 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.6 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4903,7 +5299,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.4 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.6 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",

@@ -68,6 +68,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         forceSoftware: Boolean = false,
         forceHardware: Boolean = false,
         transparent: Boolean = false,
+        startOffsetSeconds: Double = 0.0,
         shouldCancel: () -> Boolean = { false },
         onLog: (String) -> Unit = {},
         onProgress: (Int, String) -> Unit
@@ -92,7 +93,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 html, width, height, seconds, fps, codec, bitrate, outputFormat,
                 playbackSpeed, encodePreset, cpuThreads,
                 if (transparent) "Background transparan (Alpha)" else "Software dipilih manual",
-                onLog, onProgress, transparent = transparent, shouldCancel = shouldCancel
+                onLog, onProgress, transparent = transparent, startOffsetSeconds = startOffsetSeconds, shouldCancel = shouldCancel
             )
         }
 
@@ -109,6 +110,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     onProgress = onProgress,
                     frameLimit = null,
                     requireHardwareEncoder = true,
+                    startOffsetSeconds = startOffsetSeconds,
                     shouldCancel = shouldCancel
                 )
             } catch (cancelled: RenderCancelledException) {
@@ -131,6 +133,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     onProgress = { _, _ -> },
                     frameLimit = probeFrames,
                     requireHardwareEncoder = true,
+                    startOffsetSeconds = startOffsetSeconds,
                     shouldCancel = shouldCancel
                 )
             } catch (cancelled: RenderCancelledException) {
@@ -145,7 +148,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 )
                 return SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, shouldCancel = shouldCancel
+                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, shouldCancel = shouldCancel
                 )
             }
 
@@ -160,6 +163,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                     onProgress = onProgress,
                     frameLimit = null,
                     requireHardwareEncoder = true,
+                    startOffsetSeconds = startOffsetSeconds,
                     shouldCancel = shouldCancel
                 )
             } catch (cancelled: RenderCancelledException) {
@@ -172,7 +176,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 onProgress(0, "Hardware gagal · mengulang ekspor dari awal dengan Software")
                 SoftwareFallbackRenderer(context, webView).render(
                     html, width, height, seconds, fps, codec, bitrate, outputFormat,
-                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, shouldCancel = shouldCancel
+                    playbackSpeed, encodePreset, cpuThreads, reason, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, shouldCancel = shouldCancel
                 )
             }
         }
@@ -180,7 +184,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         onLog("Selected pipeline requires software encoder for " + outputFormat + " / " + codec)
         return SoftwareFallbackRenderer(context, webView).render(
             html, width, height, seconds, fps, codec, bitrate, outputFormat,
-            playbackSpeed, encodePreset, cpuThreads, null, onLog, onProgress, shouldCancel = shouldCancel
+            playbackSpeed, encodePreset, cpuThreads, null, onLog, onProgress, startOffsetSeconds = startOffsetSeconds, shouldCancel = shouldCancel
         )
     }
 
@@ -191,6 +195,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         onProgress: (Int, String) -> Unit,
         frameLimit: Int? = null,
         requireHardwareEncoder: Boolean = false,
+        startOffsetSeconds: Double = 0.0,
         shouldCancel: () -> Boolean = { false }
     ): RenderResult {
         require(width >= 320 && height >= 320 && width % 2 == 0 && height % 2 == 0) { "Dimensi harus minimal 320 px dan genap" }
@@ -265,7 +270,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
                 // Use frame-index rational time directly; do not quantize via microseconds first.
                 val ptsNs = Math.round(index * 1_000_000_000.0 / fps)
                 val capture = activeFrameCapture.captureFrame(
-                    index.toDouble() / fps * playbackSpeed,
+                    startOffsetSeconds + index.toDouble() / fps * playbackSpeed,
                     frameIndex = index
                 )
                 captureTotalMs += capture.totalMs
