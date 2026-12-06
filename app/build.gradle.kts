@@ -15,8 +15,8 @@ android {
         applicationId = "id.danzku.motionstudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.11.10"
+        versionCode = 41
+        versionName = "0.11.12"
 
         val licenseUrl = (System.getenv("DANZKU_LICENSE_URL") ?: "https://danzku.betterseed.my.id").trim().trimEnd('/')
         val waNumber = (System.getenv("DANZKU_WA_NUMBER") ?: "6283174042483").trim()

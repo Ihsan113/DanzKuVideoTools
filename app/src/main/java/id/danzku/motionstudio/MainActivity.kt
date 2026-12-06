@@ -55,6 +55,8 @@ class MainActivity : Activity() {
     private var previewFullscreenDialog: Dialog? = null
     private var fullscreenPlayPauseButton: android.widget.ImageButton? = null
     private var activeSheetPlayPauseButton: android.widget.ImageButton? = null
+    private var activeSheetMarkCommitted: (() -> Unit)? = null
+    private var previewLoadGeneration: Int = 0
     private var fullscreenTimeLabel: TextView? = null
     private var fullscreenSeekBar: android.widget.SeekBar? = null
     private lateinit var editor: EditText
@@ -382,7 +384,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.10", 10, textSecondary, true).apply {
+        val version = label("v0.11.12", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -841,7 +843,7 @@ p{
         scheduleFilmstripThumbnails(250L)
     }
 
-    private fun openEditorBottomSheet(title: String, subtitle: String, sheetBody: LinearLayout) {
+    private fun openEditorBottomSheet(title: String, subtitle: String, sheetBody: LinearLayout, isCodeSheet: Boolean = false) {
         activeEditorSheet?.dismiss()
         val snapshotBefore = projectSettings
         var committed = false
@@ -896,20 +898,37 @@ p{
             titleCol.addView(label(subtitle, 10, textSecondary, false).apply { gravity = Gravity.CENTER })
         }
         header.addView(titleCol)
-        val doneBtn = smallTextButton("✓")
-        doneBtn.textSize = 14f
-        doneBtn.setOnClickListener {
-            committed = true
-            if (projectSettings != snapshotBefore) {
-                undoStack.addLast(snapshotBefore)
-                if (undoStack.size > 30) undoStack.removeFirst()
-                redoStack.clear()
-                updateUndoRedoButtons()
-                saveCurrentDraft(refreshUi = true)
+        val commitChanges = {
+            if (!committed) {
+                committed = true
+                if (projectSettings != snapshotBefore) {
+                    undoStack.addLast(snapshotBefore)
+                    if (undoStack.size > 30) undoStack.removeFirst()
+                    redoStack.clear()
+                    updateUndoRedoButtons()
+                    saveCurrentDraft(refreshUi = true)
+                }
             }
-            dialog.dismiss()
         }
-        header.addView(doneBtn, LinearLayout.LayoutParams(dp(40), dp(34)))
+        activeSheetMarkCommitted = commitChanges
+        val rightBtn = if (isCodeSheet) {
+            compactPillButton("✕").apply {
+                textSize = 13f
+                setTextColor(textSecondary)
+                contentDescription = "Tutup panel kode"
+                setOnClickListener { dialog.dismiss() }
+            }
+        } else {
+            smallTextButton("✓").apply {
+                textSize = 14f
+                contentDescription = "Simpan perubahan"
+                setOnClickListener {
+                    commitChanges()
+                    dialog.dismiss()
+                }
+            }
+        }
+        header.addView(rightBtn, LinearLayout.LayoutParams(dp(40), dp(34)))
         sheet.addView(header)
         sheet.addView(space(12))
 
@@ -932,8 +951,11 @@ p{
         dialog.setOnDismissListener {
             (sheetBody.parent as? ViewGroup)?.removeView(sheetBody)
             if (activeSheetPlayPauseButton == sheetPlayBtn) activeSheetPlayPauseButton = null
-            if (activeEditorSheet == dialog) activeEditorSheet = null
-            if (!committed && projectSettings != snapshotBefore) {
+            if (activeEditorSheet == dialog) {
+                activeEditorSheet = null
+                activeSheetMarkCommitted = null
+            }
+            if (!isCodeSheet && !committed && projectSettings != snapshotBefore) {
                 applySettingsSnapshot(snapshotBefore)
             }
         }
@@ -1948,6 +1970,7 @@ p{
         val update = button("Terapkan ke preview", true)
         update.setOnClickListener {
             syncProjectSettingsFromEditorIfChanged(editor.text.toString(), force = true)
+            activeSheetMarkCommitted?.invoke()
             refreshPreview()
             toast("Source diterapkan ke preview")
             activeEditorSheet?.dismiss()
@@ -2005,7 +2028,7 @@ p{
             openEditorBottomSheet("Trim Rentang", "Geser batas awal & akhir", trimSheetBody)
         }
         addEditorTool(R.drawable.ic_code, "Kode") {
-            openEditorBottomSheet("Source HTML", "", codeSheetBody)
+            openEditorBottomSheet("Source HTML", "", codeSheetBody, isCodeSheet = true)
         }
         root.addView(bottomToolBar, LinearLayout.LayoutParams(-1, dp(64)))
         return root
@@ -2489,7 +2512,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.10")
+        infoRow(app, "Versi", "0.11.12")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -4589,8 +4612,12 @@ p{
         val html = injectProjectSettingsIntoHtml(rawHtml)
         lastLoadedPreviewHtml = html
         prefs.edit().putString("html", rawHtml).apply()
+        val loadGen = ++previewLoadGeneration
+        preview.stopLoading()
         preview.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (loadGen != previewLoadGeneration) return
+                if (url == "about:blank") return
                 previewPageReady = true
                 val restoredPosition = if (previewIsPlaying) {
                     previewStartPositionMs
@@ -4608,6 +4635,7 @@ p{
                 preview.evaluateJavascript(
                     "(function(){var s=!!document.getElementById('danzku-stage');var r=typeof window.renderAt==='function';return JSON.stringify({stage:s,renderAt:r});})();"
                 ) { raw ->
+                    if (loadGen != previewLoadGeneration) return@evaluateJavascript
                     try {
                         val cleaned = if (!raw.isNullOrBlank() && raw != "null") org.json.JSONArray("[" + raw + "]").optString(0, "") else ""
                         if (cleaned.startsWith("{")) {
@@ -4885,6 +4913,7 @@ p{
                         }
                         editor.setText(importedHtml)
                         applyProjectSettingsFromHtml(importedHtml)
+                        activeSheetMarkCommitted?.invoke()
                         refreshPreview()
                         saveCurrentDraft(refreshUi = true)
                     }
@@ -5264,7 +5293,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.10 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.12 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -5283,7 +5312,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.10 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.12 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
