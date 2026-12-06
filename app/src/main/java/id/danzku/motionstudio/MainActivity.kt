@@ -157,6 +157,7 @@ class MainActivity : Activity() {
     private var activeLicenseSheetContainer: LinearLayout? = null
     private lateinit var overlayCancelButton: Button
     @Volatile private var renderCancelRequested = false
+    private var lastSyncedEditorSettingsRaw: String? = null
     private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
@@ -364,7 +365,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.2", 10, textSecondary, true).apply {
+        val version = label("v0.11.3", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -1769,6 +1770,7 @@ p{
         val editorActions = horizontal()
         val update = button("Terapkan ke preview", true)
         update.setOnClickListener {
+            syncProjectSettingsFromEditorIfChanged(editor.text.toString(), force = true)
             refreshPreview()
             toast("Source diterapkan ke preview")
             activeEditorSheet?.dismiss()
@@ -1779,6 +1781,7 @@ p{
         codeSheetBody.addView(editorPanel)
         editor.addTextChangedListener(projectSettingsWatcher {
             previewRuntimeError = null
+            syncProjectSettingsFromEditorIfChanged(editor.text.toString(), force = false)
             refreshHtmlValidationUi()
         })
         editorToggle.setOnClickListener {
@@ -2301,7 +2304,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.2")
+        infoRow(app, "Versi", "0.11.3")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -4048,7 +4051,24 @@ p{
         }
     }
 
+    private fun extractSettingsJsonFromHtml(html: String): String? {
+        val match = Regex(
+            """<script\b[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).find(html) ?: return null
+        return match.groupValues[1].trim()
+    }
+
+    private fun syncProjectSettingsFromEditorIfChanged(html: String, force: Boolean = false) {
+        val rawJson = extractSettingsJsonFromHtml(html) ?: return
+        if (!force && rawJson == lastSyncedEditorSettingsRaw) return
+        if (projectSettingsFromHtml(html) == null) return
+        lastSyncedEditorSettingsRaw = rawJson
+        applyProjectSettingsFromHtml(html)
+    }
+
     private fun applyProjectSettingsFromHtml(html: String) {
+        extractSettingsJsonFromHtml(html)?.let { lastSyncedEditorSettingsRaw = it }
         val imported = projectSettingsFromHtml(html) ?: return
         syncingProjectControls = true
         try {
@@ -4398,6 +4418,27 @@ p{
         }
         val rawHtml = editor.text.toString()
         if (rawHtml.isBlank()) { toast("HTML masih kosong"); return }
+        val validationIssues = validateMotionHtml(rawHtml)
+        if (validationIssues.isNotEmpty()) {
+            showAppDialog(
+                title = "HTML Perlu Diperbaiki",
+                message = "DanzKu Motion Studio mendeteksi masalah format/syntax:\n\n" +
+                    validationIssues.take(4).mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n"),
+                positiveText = "Salin Error ke AI",
+                negativeText = "Tutup",
+                neutralText = "Tetap Render",
+                isDanger = true,
+                iconRes = R.drawable.ic_code,
+                onNeutral = { startLocalRenderPipeline(rawHtml) }
+            ) {
+                copyValidationErrorForAi()
+            }
+            return
+        }
+        startLocalRenderPipeline(rawHtml)
+    }
+
+    private fun startLocalRenderPipeline(rawHtml: String) {
 
         saveProjectSettings()
         val html = injectProjectSettingsIntoHtml(rawHtml)
@@ -4761,8 +4802,10 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
         if (!Regex("""id\s*=\s*["']danzku-stage["']""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
             issues.add("""Wadah utama id="danzku-stage" belum ada.""")
         }
+
+        var parsedBgMode = ""
         val settingsMatch = Regex(
-            """<script\b[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>(.*?)</script>""",
+            """<script[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>(.*?)</script>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         ).find(trimmed)
         if (settingsMatch == null) {
@@ -4773,27 +4816,49 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
                 if (obj.optString("schema") != "danzku-motion-project") {
                     issues.add("""Schema pada danzku-project-settings harus "danzku-motion-project".""")
                 }
+                val dur = obj.optInt("durationSeconds", -1)
+                if (dur !in 1..30) {
+                    issues.add("Nilai durationSeconds di danzku-project-settings harus angka 1–30.")
+                }
+                parsedBgMode = obj.optString("backgroundMode", "")
+                if (parsedBgMode.isNotBlank() && parsedBgMode !in listOf("Solid", "Transparent", "Green Screen")) {
+                    issues.add("""backgroundMode harus "Solid", "Transparent", atau "Green Screen".""")
+                }
             } catch (_: Throwable) {
-                issues.add("JSON di dalam danzku-project-settings tidak valid.")
+                issues.add("JSON di dalam danzku-project-settings tidak valid (periksa koma/tanda kutip).")
             }
         }
-        val scriptOpens = Regex("""<script\b""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+
+        val scriptOpens = Regex("""<script""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         val scriptCloses = Regex("""</script>""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         if (scriptOpens != scriptCloses) {
             issues.add("Tag <script> tidak seimbang (buka=$scriptOpens, tutup=$scriptCloses).")
         }
-        val styleOpens = Regex("""<style\b""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val styleOpens = Regex("""<style""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         val styleCloses = Regex("""</style>""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         if (styleOpens != styleCloses) {
             issues.add("Tag <style> tidak seimbang (buka=$styleOpens, tutup=$styleCloses).")
         }
-        val hasRenderAt = trimmed.contains("renderAt")
-        val hasFrameEvent = trimmed.contains("danzku:frame")
-        if (!hasRenderAt && !hasFrameEvent) {
-            issues.add("""Fungsi window.renderAt(timeSeconds) atau listener "danzku:frame" tidak ditemukan; animasi tidak akan bergerak saat preview/ekspor.""")
+
+        val hasRenderAtFn = Regex("""(window\.renderAt\s*=|function\s+renderAt\s*\()""").containsMatchIn(trimmed)
+        val hasFrameEvent = Regex("""["']danzku:frame["']""").containsMatchIn(trimmed)
+        if (!hasRenderAtFn) {
+            issues.add("""Fungsi sinkron window.renderAt(timeSeconds) belum didefinisikan; scrubbing & ekspor tidak akan jalan.""")
+        }
+        if (!hasFrameEvent) {
+            issues.add("""Listener window.addEventListener("danzku:frame", ...) belum ada.""")
+        }
+        if (trimmed.contains("requestAnimationFrame(")) {
+            val hasPlayGuard = trimmed.contains("__DANZKU_PREVIEW_PLAYING__") && trimmed.contains("__DANZKU_EXPORT_CAPTURE__")
+            if (!hasPlayGuard) {
+                issues.add("Terdeteksi requestAnimationFrame() tanpa penjaga __DANZKU_PREVIEW_PLAYING__ dan __DANZKU_EXPORT_CAPTURE__; animasi berisiko auto-play sendiri saat dijeda.")
+            }
         }
         if (trimmed.contains("setInterval(")) {
-            issues.add("Terdeteksi setInterval(); gunakan renderAt(timeSeconds) deterministik agar animasi tidak patah/diam.")
+            issues.add("Terdeteksi setInterval(); gunakan window.renderAt(timeSeconds) deterministik.")
+        }
+        if (parsedBgMode == "Transparent" && Regex("""(body|#danzku-stage)[^}]*radial-gradient""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
+            issues.add("Mode Transparent terdeteksi masih memakai radial-gradient pada latar; bersihkan agar alpha tetap transparan.")
         }
         previewRuntimeError?.takeIf { it.isNotBlank() }?.let { runtimeErr ->
             issues.add(runtimeErr)
@@ -4819,7 +4884,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.0 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.3 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4827,6 +4892,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             appendLine("Syarat wajib:")
             appendLine("""- Sertakan id="danzku-stage" dan metadata <script type="application/json" id="danzku-project-settings">.""")
             appendLine("""- Ekspos window.renderAt(timeSeconds) yang sinkron dan dengarkan event "danzku:frame".""")
+            appendLine("- Pastikan tidak auto-play sendiri: cek window.__DANZKU_PREVIEW_PLAYING__ dan window.__DANZKU_EXPORT_CAPTURE__ sebelum menjalankan requestAnimationFrame.")
             appendLine("- Pastikan tidak ada syntax/runtime JavaScript error dan semua tag tertutup rapi.")
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
@@ -4837,7 +4903,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.2 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.3 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
