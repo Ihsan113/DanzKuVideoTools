@@ -365,7 +365,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.3", 10, textSecondary, true).apply {
+        val version = label("v0.11.4", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -2304,7 +2304,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.3")
+        infoRow(app, "Versi", "0.11.4")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -4805,7 +4805,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
 
         var parsedBgMode = ""
         val settingsMatch = Regex(
-            """<script[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>(.*?)</script>""",
+            """<script\b[^>]*id\s*=\s*["']danzku-project-settings["'][^>]*>(.*?)</script>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         ).find(trimmed)
         if (settingsMatch == null) {
@@ -4829,12 +4829,12 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             }
         }
 
-        val scriptOpens = Regex("""<script""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val scriptOpens = Regex("""<script\b""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         val scriptCloses = Regex("""</script>""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         if (scriptOpens != scriptCloses) {
             issues.add("Tag <script> tidak seimbang (buka=$scriptOpens, tutup=$scriptCloses).")
         }
-        val styleOpens = Regex("""<style""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
+        val styleOpens = Regex("""<style\b""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         val styleCloses = Regex("""</style>""", RegexOption.IGNORE_CASE).findAll(trimmed).count()
         if (styleOpens != styleCloses) {
             issues.add("Tag <style> tidak seimbang (buka=$styleOpens, tutup=$styleCloses).")
@@ -4884,7 +4884,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.3 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.4 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -4903,7 +4903,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.3 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.4 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
