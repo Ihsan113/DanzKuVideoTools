@@ -73,7 +73,7 @@ class MainActivity : Activity() {
     private lateinit var fpsInput: EditText
     private lateinit var bitrateInput: EditText
     private lateinit var speedInput: EditText
-    private lateinit var durationSeek: android.widget.SeekBar
+    private lateinit var durationSeek: ModernSliderView
     private lateinit var durationValueLabel: TextView
     private lateinit var backgroundHexInput: EditText
     private lateinit var backgroundColorPreview: View
@@ -102,7 +102,7 @@ class MainActivity : Activity() {
     private lateinit var timelineLabel: TextView
     private lateinit var previewPlayPauseButton: android.widget.ImageButton
     private lateinit var timelineFilmstrip: TimelineFilmstripView
-    private lateinit var speedSeek: android.widget.SeekBar
+    private lateinit var speedSeek: ModernSliderView
     private lateinit var speedValueLabel: TextView
     private lateinit var bgHsvPicker: HsvColorPickerView
     private val ratioCardTiles = mutableMapOf<String, LinearLayout>()
@@ -125,12 +125,13 @@ class MainActivity : Activity() {
     private val previewTicker = object : Runnable {
         override fun run() {
             if (!previewIsPlaying || !::timeline.isInitialized) return
-            val durationMs = getDurationSeconds() * 1000
+            val trimRange = projectSettings.effectiveTrimRange()
+            val trimEndMs = trimRange.second * 1000
             val elapsed = (SystemClock.elapsedRealtime() - previewStartRealtimeMs).toInt()
-            val position = (previewStartPositionMs + elapsed).coerceAtMost(durationMs)
+            val position = (previewStartPositionMs + elapsed).coerceAtMost(trimEndMs)
             updateTimelinePosition(position)
             dispatchPreviewFrame(position / 1000.0)
-            if (position >= durationMs) {
+            if (position >= trimEndMs) {
                 pausePreviewAt(position)
             } else {
                 previewHandler.postDelayed(this, 40L)
@@ -160,9 +161,13 @@ class MainActivity : Activity() {
     @Volatile private var renderCancelRequested = false
     private var lastSyncedEditorSettingsRaw: String? = null
     private lateinit var safeZoneOverlay: SafeZoneOverlayView
-    private lateinit var trimStartSeek: android.widget.SeekBar
-    private lateinit var trimEndSeek: android.widget.SeekBar
-    private lateinit var trimRangeLabel: TextView
+    private lateinit var solidColorSection: LinearLayout
+    private lateinit var trimTimelineView: TrimTimelineView
+    private lateinit var trimCurrentTimeLabel: TextView
+    private lateinit var trimTotalLabel: TextView
+    private lateinit var trimSelectionBadge: TextView
+    private var trimStartSecState: Int = 0
+    private var trimEndSecState: Int = 0
     private lateinit var savedSwatchesRow: LinearLayout
     private lateinit var previewZoomButton: TextView
     private lateinit var previewGuideButton: TextView
@@ -377,7 +382,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.6", 10, textSecondary, true).apply {
+        val version = label("v0.11.7", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -1399,6 +1404,29 @@ p{
             previewViewport,
             FrameLayout.LayoutParams(dp(320), dp(180), Gravity.CENTER)
         )
+        val previewFloatingHud = horizontal().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = bordered(Color.argb(175, 14, 17, 24), 14, strokeColor)
+        }
+        previewZoomButton = compactPillButton("1×").apply {
+            contentDescription = "Zoom preview"
+            setOnClickListener { cyclePreviewZoom() }
+        }
+        previewGuideButton = compactPillButton("Grid").apply {
+            contentDescription = "Garis bantu komposisi"
+            setOnClickListener { cycleSafeZoneMode() }
+        }
+        previewFloatingHud.addView(previewZoomButton, LinearLayout.LayoutParams(-2, dp(28)))
+        previewFloatingHud.addView(spaceWidth(4))
+        previewFloatingHud.addView(previewGuideButton, LinearLayout.LayoutParams(-2, dp(28)))
+        previewStage.addView(
+            previewFloatingHud,
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(4)
+                rightMargin = dp(4)
+            }
+        )
         previewStage.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 updatePreviewViewport()
@@ -1475,13 +1503,12 @@ p{
         updateUndoRedoButtons()
 
         transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        val stepBackBtn = smallTextButton("‹1F").apply {
-            textSize = 11f
+        val stepBackBtn = compactPillButton("-1F").apply {
             contentDescription = "Mundur 1 frame"
             setOnClickListener { stepPreviewFrame(-1) }
         }
-        transportRow.addView(stepBackBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
-        transportRow.addView(spaceWidth(6))
+        transportRow.addView(stepBackBtn, LinearLayout.LayoutParams(dp(42), dp(34)))
+        transportRow.addView(spaceWidth(8))
         previewPlayPauseButton = android.widget.ImageButton(this).apply {
             setImageResource(R.drawable.ic_play)
             imageTintList = ColorStateList.valueOf(accentOn)
@@ -1494,29 +1521,13 @@ p{
             }
         }
         transportRow.addView(previewPlayPauseButton, LinearLayout.LayoutParams(dp(42), dp(38)))
-        transportRow.addView(spaceWidth(6))
-        val stepFwdBtn = smallTextButton("1F›").apply {
-            textSize = 11f
+        transportRow.addView(spaceWidth(8))
+        val stepFwdBtn = compactPillButton("+1F").apply {
             contentDescription = "Maju 1 frame"
             setOnClickListener { stepPreviewFrame(1) }
         }
-        transportRow.addView(stepFwdBtn, LinearLayout.LayoutParams(dp(36), dp(34)))
+        transportRow.addView(stepFwdBtn, LinearLayout.LayoutParams(dp(42), dp(34)))
         transportRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-
-        previewZoomButton = smallTextButton("1×").apply {
-            textSize = 11f
-            contentDescription = "Zoom preview"
-            setOnClickListener { cyclePreviewZoom() }
-        }
-        transportRow.addView(previewZoomButton, LinearLayout.LayoutParams(dp(36), dp(34)))
-        transportRow.addView(spaceWidth(5))
-        previewGuideButton = smallTextButton("Grid").apply {
-            textSize = 10f
-            contentDescription = "Garis bantu komposisi"
-            setOnClickListener { cycleSafeZoneMode() }
-        }
-        transportRow.addView(previewGuideButton, LinearLayout.LayoutParams(dp(44), dp(34)))
-        transportRow.addView(spaceWidth(5))
 
         val fullscreen = android.widget.ImageButton(this).apply {
             setImageResource(R.drawable.ic_maximize)
@@ -1633,7 +1644,7 @@ p{
 
         // Sheet 2: Background + Modern HSV Color Picker (Live Preview without reload!)
         val bgSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val solidColorSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        solidColorSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun syncBgSectionVisibility() {
             solidColorSection.visibility = if (selectedBackgroundMode == "Solid") View.VISIBLE else View.GONE
         }
@@ -1668,18 +1679,20 @@ p{
         bgHsvPicker = HsvColorPickerView(this).apply {
             setHexColor(selectedBackgroundColor)
             onColorChanged = { hex ->
-                selectedBackgroundColor = hex
-                lastSolidColor = hex
-                if (selectedBackgroundMode != "Solid") {
-                    selectedBackgroundMode = "Solid"
-                    setChoice("backgroundMode", "Solid")
-                    syncBgSectionVisibility()
-                    updateBackgroundControls()
+                if (!syncingProjectControls) {
+                    selectedBackgroundColor = hex
+                    lastSolidColor = hex
+                    if (selectedBackgroundMode != "Solid") {
+                        selectedBackgroundMode = "Solid"
+                        setChoice("backgroundMode", "Solid")
+                        syncBgSectionVisibility()
+                        updateBackgroundControls()
+                    }
+                    backgroundHexInput.setText(hex)
+                    backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
+                    saveProjectSettings()
+                    applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
                 }
-                backgroundHexInput.setText(hex)
-                backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
-                saveProjectSettings()
-                applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
             }
         }
         solidColorSection.addView(bgHsvPicker, LinearLayout.LayoutParams(-1, dp(148)))
@@ -1762,38 +1775,36 @@ p{
         syncBgSectionVisibility()
         bgSheetBody.addView(solidColorSection)
         backgroundHexInput.addTextChangedListener(projectSettingsWatcher {
-            normalizeHexColor(backgroundHexInput.text.toString())?.let { color ->
-                selectedBackgroundColor = color
-                backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
-                bgHsvPicker.setHexColor(color)
-                saveProjectSettings()
+            if (!syncingProjectControls) {
+                normalizeHexColor(backgroundHexInput.text.toString())?.let { color ->
+                    selectedBackgroundColor = color
+                    lastSolidColor = color
+                    backgroundColorPreview.background = rounded(parseProjectColor(color), 10)
+                    bgHsvPicker.setHexColor(color)
+                    saveProjectSettings()
+                }
             }
         })
 
-        // Sheet 3: Duration + Clean Speed Slider
+        // Sheet 3: Duration + Modern Speed Slider
         val timeSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val durationHeader = horizontal()
         durationHeader.addView(label("Durasi proyek", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
         durationValueLabel = label(projectSettings.durationSeconds.toString() + " detik", 12, accentEnd, true)
         durationHeader.addView(durationValueLabel)
         timeSheetBody.addView(durationHeader)
-        durationSeek = android.widget.SeekBar(this).apply {
+        timeSheetBody.addView(space(4))
+        durationSeek = ModernSliderView(this).apply {
             max = 29
             progress = projectSettings.durationSeconds - 1
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(textPrimary)
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        val seconds = progress + 1
-                        durationValueLabel.text = seconds.toString() + " detik"
-                        saveProjectSettings()
-                        updateTimelineDuration()
-                    }
+            onProgressChanged = { progress, fromUser ->
+                if (fromUser) {
+                    val seconds = progress + 1
+                    durationValueLabel.text = seconds.toString() + " detik"
+                    saveProjectSettings()
+                    updateTimelineDuration()
                 }
-                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
-            })
+            }
         }
         timeSheetBody.addView(durationSeek)
         timeSheetBody.addView(space(16))
@@ -1806,31 +1817,26 @@ p{
         )
         speedHeader.addView(speedValueLabel)
         timeSheetBody.addView(speedHeader)
+        timeSheetBody.addView(space(4))
 
         customSpeedRow = horizontal().apply { visibility = View.GONE }
         speedInput = decimalField("0.25–4.0", projectSettings.playbackSpeed.toString())
         customSpeedRow.addView(speedInput, LinearLayout.LayoutParams(-1, dp(42)))
         timeSheetBody.addView(customSpeedRow)
 
-        speedSeek = android.widget.SeekBar(this).apply {
+        speedSeek = ModernSliderView(this).apply {
             max = 75
             progress = ((projectSettings.playbackSpeed - 0.25) / 0.05).toInt().coerceIn(0, 75)
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(textPrimary)
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: android.widget.SeekBar?, value: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        val spd = (0.25 + value * 0.05).coerceIn(0.25, 4.0)
-                        val spdStr = String.format(java.util.Locale.US, "%.2f", spd)
-                        speedValueLabel.text = spdStr + "×"
-                        selectedVideoSpeed = "Custom"
-                        speedInput.setText(spdStr)
-                        saveProjectSettings()
-                    }
+            onProgressChanged = { value, fromUser ->
+                if (fromUser) {
+                    val spd = (0.25 + value * 0.05).coerceIn(0.25, 4.0)
+                    val spdStr = String.format(java.util.Locale.US, "%.2f", spd)
+                    speedValueLabel.text = spdStr + "×"
+                    selectedVideoSpeed = "Custom"
+                    speedInput.setText(spdStr)
+                    saveProjectSettings()
                 }
-                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
-            })
+            }
         }
         timeSheetBody.addView(speedSeek)
         val speedTicks = horizontal()
@@ -1838,64 +1844,65 @@ p{
         speedTicks.addView(label("1.0×", 10, textSecondary, false).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
         speedTicks.addView(label("4.0×", 10, textSecondary, false).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(0, -2, 1f))
         timeSheetBody.addView(speedTicks)
-        timeSheetBody.addView(space(16))
 
-        val trimHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-        trimHeader.addView(label("Rentang trim render", 11, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        val resetTrimBtn = smallTextButton("Penuh").apply {
-            textSize = 10f
+        // Sheet 4: Dedicated CapCut-style Frame-Drag Trim Sheet
+        val initRange = projectSettings.effectiveTrimRange()
+        trimStartSecState = initRange.first
+        trimEndSecState = initRange.second
+        val trimSheetBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val trimReadoutRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        trimReadoutRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        trimCurrentTimeLabel = label("0:00.0", 12, textSecondary, true)
+        trimReadoutRow.addView(trimCurrentTimeLabel)
+        trimReadoutRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        trimTotalLabel = label("Total ${formatSecTenths(initRange.second - initRange.first)}", 12, textSecondary, true)
+        trimReadoutRow.addView(trimTotalLabel)
+        trimSheetBody.addView(trimReadoutRow)
+        trimSheetBody.addView(space(6))
+
+        trimTimelineView = TrimTimelineView(this).apply {
+            totalSeconds = projectSettings.durationSeconds
+            startSecond = initRange.first
+            endSecond = initRange.second
+            playheadSeconds = currentPreviewPositionMs() / 1000f
+            onTrimChanged = { s, e, edge ->
+                trimStartSecState = s
+                trimEndSecState = e
+                val targetSec = if (edge < 0) s else e
+                pausePreviewAt(targetSec * 1000)
+                saveProjectSettings()
+            }
+            onPlayheadScrub = { sec ->
+                pausePreviewAt((sec * 1000).toInt())
+            }
+        }
+        trimSheetBody.addView(trimTimelineView, LinearLayout.LayoutParams(-1, dp(64)))
+        trimSheetBody.addView(space(10))
+
+        val trimFooterRow = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        trimSelectionBadge = label(
+            "HASIL SELEKSI · ${initRange.first}s – ${initRange.second}s",
+            10, textPrimary, true
+        ).apply {
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = bordered(fieldColor, 16, strokeColor)
+        }
+        trimFooterRow.addView(trimSelectionBadge)
+        trimFooterRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val trimResetBtn = compactPillButton("↺ Reset").apply {
             setOnClickListener {
-                if (::trimStartSeek.isInitialized) trimStartSeek.progress = 0
-                if (::trimEndSeek.isInitialized) trimEndSeek.progress = (getDurationSeconds() - 1).coerceAtLeast(0)
+                val dur = getDurationSeconds()
+                trimStartSecState = 0
+                trimEndSecState = dur
+                trimTimelineView.totalSeconds = dur
+                trimTimelineView.startSecond = 0
+                trimTimelineView.endSecond = dur
+                pausePreviewAt(0)
                 saveProjectSettings()
             }
         }
-        trimHeader.addView(resetTrimBtn, LinearLayout.LayoutParams(dp(56), dp(26)))
-        timeSheetBody.addView(trimHeader)
-        timeSheetBody.addView(space(4))
-        val initRange = projectSettings.effectiveTrimRange()
-        trimRangeLabel = label(
-            "Render: ${initRange.second - initRange.first} detik (${initRange.first}s – ${initRange.second}s)",
-            11, accentEnd, true
-        )
-        timeSheetBody.addView(trimRangeLabel)
-        timeSheetBody.addView(space(4))
-        timeSheetBody.addView(label("Mulai (detik)", 10, textSecondary, false))
-        trimStartSeek = android.widget.SeekBar(this).apply {
-            max = (projectSettings.durationSeconds - 1).coerceAtLeast(0)
-            progress = initRange.first
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(textPrimary)
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        if (::trimEndSeek.isInitialized && trimEndSeek.progress < p) trimEndSeek.progress = p
-                        saveProjectSettings()
-                    }
-                }
-                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
-                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
-            })
-        }
-        timeSheetBody.addView(trimStartSeek)
-        timeSheetBody.addView(label("Selesai (detik)", 10, textSecondary, false))
-        trimEndSeek = android.widget.SeekBar(this).apply {
-            max = (projectSettings.durationSeconds - 1).coerceAtLeast(0)
-            progress = (initRange.second - 1).coerceAtLeast(0)
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(textPrimary)
-            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        if (::trimStartSeek.isInitialized && trimStartSeek.progress > p) trimStartSeek.progress = p
-                        saveProjectSettings()
-                    }
-                }
-                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
-                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
-            })
-        }
-        timeSheetBody.addView(trimEndSeek)
+        trimFooterRow.addView(trimResetBtn, LinearLayout.LayoutParams(-2, dp(32)))
+        trimSheetBody.addView(trimFooterRow)
         updateTimelineDuration()
 
         // Sheet 4: Source HTML
@@ -1974,9 +1981,9 @@ p{
         // 4. Clean CapCut Bottom Tool Bar
         root.addView(View(this).apply { setBackgroundColor(strokeColor) }, LinearLayout.LayoutParams(-1, dp(1)))
         val bottomToolBar = horizontal().apply {
-            setPadding(dp(6), dp(8), dp(6), dp(10))
+            setPadding(dp(4), dp(8), dp(4), dp(10))
             setBackgroundColor(Color.rgb(14, 17, 24))
-            weightSum = 4f
+            weightSum = 5f
         }
         fun addEditorTool(iconRes: Int, title: String, action: () -> Unit) {
             val item = LinearLayout(this).apply {
@@ -2004,6 +2011,9 @@ p{
         }
         addEditorTool(R.drawable.ic_gauge, "Waktu") {
             openEditorBottomSheet("Durasi & Kecepatan", "", timeSheetBody)
+        }
+        addEditorTool(R.drawable.ic_film, "Trim") {
+            openEditorBottomSheet("Trim Rentang", "Geser batas awal & akhir", trimSheetBody)
         }
         addEditorTool(R.drawable.ic_code, "Kode") {
             openEditorBottomSheet("Source HTML", "", codeSheetBody)
@@ -2490,7 +2500,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.6")
+        infoRow(app, "Versi", "0.11.7")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -3482,9 +3492,12 @@ p{
 
     private fun playPreview() {
         if (!::preview.isInitialized || !::timeline.isInitialized) return
+        val trimRange = projectSettings.effectiveTrimRange()
+        val trimStartMs = trimRange.first * 1000
+        val trimEndMs = trimRange.second * 1000
         val durationMs = getDurationSeconds() * 1000
         var positionMs = durationMs * timeline.progress / timeline.max.coerceAtLeast(1)
-        if (positionMs >= durationMs) positionMs = 0
+        if (positionMs < trimStartMs || positionMs >= trimEndMs) positionMs = trimStartMs
         startPreviewPlayback(positionMs)
     }
 
@@ -3543,6 +3556,8 @@ p{
         timeline.progress = pVal
         if (::timelineFilmstrip.isInitialized) timelineFilmstrip.progress = pVal
         timelineLabel.text = formatTime(safePosition) + " / " + formatTime(durationMs)
+        if (::trimTimelineView.isInitialized) trimTimelineView.playheadSeconds = safePosition / 1000f
+        if (::trimCurrentTimeLabel.isInitialized) trimCurrentTimeLabel.text = formatSecTenths(safePosition / 1000.0)
         fullscreenTimeLabel?.text = formatTime(safePosition) + " / " + formatTime(durationMs)
         fullscreenSeekBar?.progress = if (::timeline.isInitialized) timeline.progress else 0
     }
@@ -4076,11 +4091,12 @@ p{
             backgroundMode = selectedBackgroundMode,
             backgroundColor = safeColor,
             playbackSpeed = safeSpeed,
-            trimStartSeconds = if (::trimStartSeek.isInitialized) trimStartSeek.progress.coerceIn(0, (durationSeek.progress).coerceAtLeast(0)) else projectSettings.trimStartSeconds,
-            trimEndSeconds = if (::trimEndSeek.isInitialized) {
-                val endVal = (trimEndSeek.progress + 1).coerceIn(1, (durationSeek.progress + 1).coerceIn(1, 30))
-                if (endVal >= (durationSeek.progress + 1)) 0 else endVal
-            } else projectSettings.trimEndSeconds
+            trimStartSeconds = trimStartSecState.coerceIn(0, durationSeek.progress.coerceAtLeast(0)),
+            trimEndSeconds = run {
+                val dur = (durationSeek.progress + 1).coerceIn(1, 30)
+                val endVal = trimEndSecState.coerceIn(1, dur)
+                if (endVal >= dur) 0 else endVal
+            }
         )
         selectedBackgroundColor = safeColor
         if (updated != projectSettings) {
@@ -4116,7 +4132,7 @@ p{
             if (::speedInput.isInitialized && !speedInput.hasFocus() &&
                 speedInput.text.toString() != projectSettings.playbackSpeed.toString()
             ) speedInput.setText(projectSettings.playbackSpeed.toString())
-            if (::speedSeek.isInitialized && !speedSeek.isPressed) {
+            if (::speedSeek.isInitialized && !speedSeek.isUserDragging) {
                 speedSeek.progress = ((projectSettings.playbackSpeed - 0.25) / 0.05).toInt().coerceIn(0, 75)
             }
             if (::speedValueLabel.isInitialized) {
@@ -4143,16 +4159,26 @@ p{
                 ratioDenominator.text.toString() != projectSettings.customRatioDenominator.toString()
             ) ratioDenominator.setText(projectSettings.customRatioDenominator.toString())
             val trimRange = projectSettings.effectiveTrimRange()
-            if (::trimStartSeek.isInitialized) {
-                trimStartSeek.max = (seconds - 1).coerceAtLeast(0)
-                trimStartSeek.progress = trimRange.first.coerceIn(0, trimStartSeek.max)
+            trimStartSecState = trimRange.first
+            trimEndSecState = trimRange.second
+            if (::timelineFilmstrip.isInitialized) {
+                timelineFilmstrip.trimStartFraction = trimRange.first.toFloat() / seconds.coerceAtLeast(1)
+                timelineFilmstrip.trimEndFraction = trimRange.second.toFloat() / seconds.coerceAtLeast(1)
             }
-            if (::trimEndSeek.isInitialized) {
-                trimEndSeek.max = (seconds - 1).coerceAtLeast(0)
-                trimEndSeek.progress = (trimRange.second - 1).coerceIn(0, trimEndSeek.max)
+            if (::trimTimelineView.isInitialized) {
+                trimTimelineView.totalSeconds = seconds
+                trimTimelineView.startSecond = trimRange.first
+                trimTimelineView.endSecond = trimRange.second
             }
-            if (::trimRangeLabel.isInitialized) {
-                trimRangeLabel.text = "Render: ${trimRange.second - trimRange.first} detik (${trimRange.first}s – ${trimRange.second}s)"
+            if (::trimTotalLabel.isInitialized) {
+                trimTotalLabel.text = "Total ${formatSecTenths(trimRange.second - trimRange.first)}"
+            }
+            if (::trimSelectionBadge.isInitialized) {
+                trimSelectionBadge.text = if (trimRange.first > 0 || trimRange.second < seconds) {
+                    "HASIL SELEKSI · ${trimRange.first}s – ${trimRange.second}s"
+                } else {
+                    "PENUH · 0s – ${seconds}s"
+                }
             }
 
             updateBackgroundControls()
@@ -4227,11 +4253,14 @@ p{
     }
 
     private fun updateBackgroundControls() {
+        val isSolid = selectedBackgroundMode == "Solid"
+        if (::solidColorSection.isInitialized) {
+            solidColorSection.visibility = if (isSolid) View.VISIBLE else View.GONE
+        }
         if (!::backgroundHexInput.isInitialized || !::backgroundColorPreview.isInitialized) return
-        val enabled = selectedBackgroundMode == "Solid"
-        backgroundHexInput.isEnabled = enabled
-        backgroundHexInput.alpha = if (enabled) 1f else 0.55f
-        backgroundColorPreview.alpha = if (enabled) 1f else 0.55f
+        backgroundHexInput.isEnabled = isSolid
+        backgroundHexInput.alpha = if (isSolid) 1f else 0.55f
+        backgroundColorPreview.alpha = if (isSolid) 1f else 0.55f
     }
 
     private fun updateTimelineDuration() {
@@ -5284,7 +5313,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.6 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.7 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -5303,7 +5332,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.6 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.7 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
@@ -5423,6 +5452,34 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             if (primary) 22 else 16
         )
         minimumHeight = dp(46)
+        stateListAnimator = null
+    }
+
+    private fun formatSecTenths(seconds: Int): String = formatSecTenths(seconds.toDouble())
+
+    private fun formatSecTenths(seconds: Double): String {
+        val totalTenths = kotlin.math.round(seconds.coerceAtLeast(0.0) * 10.0).toInt()
+        val mins = totalTenths / 600
+        val rem = totalTenths % 600
+        val secs = rem / 10
+        val tenths = rem % 10
+        return String.format(java.util.Locale.US, "%d:%02d.%d", mins, secs, tenths)
+    }
+
+    private fun compactPillButton(textValue: String) = Button(this).apply {
+        text = textValue
+        textSize = 11f
+        isAllCaps = false
+        isSingleLine = true
+        maxLines = 1
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(textPrimary)
+        background = ripple(bordered(fieldColor, 12, strokeColor), 12)
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = 0
+        minimumHeight = 0
+        setPadding(dp(8), 0, dp(8), 0)
         stateListAnimator = null
     }
 

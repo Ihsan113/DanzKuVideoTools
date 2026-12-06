@@ -9,8 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 
 /**
- * CapCut-style filmstrip timeline scrubber. Pure UI: it only renders frame
- * slots and forwards scrub progress (0..10000) to the existing SeekBar.
+ * CapCut-style filmstrip timeline scrubber with trim range highlight.
  */
 class TimelineFilmstripView(context: Context) : View(context) {
     var max: Int = 10_000
@@ -21,6 +20,18 @@ class TimelineFilmstripView(context: Context) : View(context) {
                 field = clamped
                 invalidate()
             }
+        }
+
+    var trimStartFraction: Float = 0f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+    var trimEndFraction: Float = 1f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidate()
         }
 
     var onScrubStart: (() -> Unit)? = null
@@ -35,6 +46,13 @@ class TimelineFilmstripView(context: Context) : View(context) {
     }
     private val playedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(65, 59, 130, 246)
+    }
+    private val dimOutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(165, 6, 8, 12)
+    }
+    private val trimBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.rgb(45, 212, 191)
     }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -83,6 +101,24 @@ class TimelineFilmstripView(context: Context) : View(context) {
 
         borderPaint.strokeWidth = resources.displayMetrics.density * 1f
         canvas.drawRoundRect(rect, radius, radius, borderPaint)
+
+        // Show active trim window when trimmed
+        val isTrimmed = trimStartFraction > 0.001f || trimEndFraction < 0.999f
+        if (isTrimmed && trimEndFraction > trimStartFraction) {
+            val tStartX = padX + trackW * trimStartFraction
+            val tEndX = padX + trackW * trimEndFraction
+            if (tStartX > padX) {
+                cellRect.set(padX, padY, tStartX, h - padY)
+                canvas.drawRoundRect(cellRect, radius, radius, dimOutPaint)
+            }
+            if (tEndX < w - padX) {
+                cellRect.set(tEndX, padY, w - padX, h - padY)
+                canvas.drawRoundRect(cellRect, radius, radius, dimOutPaint)
+            }
+            trimBorderPaint.strokeWidth = resources.displayMetrics.density * 1.8f
+            cellRect.set(tStartX, padY, tEndX, h - padY)
+            canvas.drawRoundRect(cellRect, radius * 0.6f, radius * 0.6f, trimBorderPaint)
+        }
 
         // Crisp vertical playhead line
         playheadPaint.strokeWidth = resources.displayMetrics.density * 2.5f
