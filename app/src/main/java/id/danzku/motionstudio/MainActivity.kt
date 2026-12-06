@@ -186,6 +186,9 @@ class MainActivity : Activity() {
     private lateinit var exportBatchCard: LinearLayout
     private lateinit var exportBatchSummaryLabel: TextView
     private lateinit var exportBatchListContainer: LinearLayout
+    private lateinit var exportBatchExpandBtn: Button
+    private lateinit var exportResolutionGroupHost: LinearLayout
+    private var lastResolutionGroupBatchMode: Boolean? = null
     private lateinit var exportFormatNoticeLabel: TextView
     private lateinit var exportEngineNoticeLabel: TextView
     private var activeEditorSheet: Dialog? = null
@@ -583,12 +586,18 @@ p{
             updateRenderOverlay()
             overlayHandler.postDelayed(overlayTicker, 200L)
         } else {
-            // renderLocal reports success with a message that starts with "Selesai".
+            // renderLocal & batch report success with a message that starts with "Selesai".
             val success = message.startsWith("Selesai")
+            val elapsedMs = (SystemClock.elapsedRealtime() - renderStartedAtMs).coerceAtLeast(0L)
+            val durationText = formatElapsedDuration(elapsedMs)
             renderRing.mode = if (success) RingProgressView.Mode.SUCCESS else RingProgressView.Mode.ERROR
             if (success) renderRing.percent = 100
             overlayTitle.text = if (success) "Export selesai!" else "Render gagal"
-            overlayDetail.text = if (success) message else message + "\nBaca log debug di halaman Ekspor."
+            overlayDetail.text = if (success) {
+                "$message\nTotal waktu proses: $durationText"
+            } else {
+                "$message\nTotal waktu proses: $durationText\nBaca log debug di halaman Ekspor."
+            }
             overlayLogLine.text = ""
             overlayHint.visibility = View.GONE
             if (::overlayCancelButton.isInitialized) overlayCancelButton.visibility = View.GONE
@@ -1160,11 +1169,13 @@ p{
         if (::exportResolutionCard.isInitialized) {
             exportResolutionCard.visibility = View.VISIBLE
         }
-        groupButtons["resolution"]?.firstOrNull { it.first == "Custom" }?.second?.visibility =
-            if (isBatchExportMode) View.GONE else View.VISIBLE
         if (isBatchExportMode && selectedResolution == "Custom") {
             selectedResolution = "1080p"
-            setChoice("resolution", "1080p")
+        }
+        if (lastResolutionGroupBatchMode != isBatchExportMode) {
+            rebuildResolutionChoiceGroup(isBatchExportMode)
+        } else {
+            setChoice("resolution", selectedResolution)
         }
         updateCustomRows()
         if (isBatchExportMode && ::customSizeRow.isInitialized) {
@@ -1178,61 +1189,171 @@ p{
         } else {
             selectedRenderEngine = prefs.getString("render_engine", "Auto") ?: "Auto"
             setChoice("renderEngine", selectedRenderEngine)
-            if (::renderButton.isInitialized && !renderInProgress) {
-                renderButton.text = "Render video di HP"
-                renderButton.isEnabled = true
-                renderButton.alpha = 1f
-            }
+            if (!renderInProgress) restoreRenderButtonState()
         }
         syncExportCapabilityControls()
+    }
+
+    private fun buildBatchItemRow(item: BatchHtmlItem, onToggle: () -> Unit): LinearLayout {
+        val hasIssues = item.issues.isNotEmpty()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = ripple(
+                bordered(if (item.selected) accentDim else fieldColor, 12, if (item.selected) accentLine else strokeColor),
+                12
+            )
+            isClickable = true
+            setOnClickListener {
+                item.selected = !item.selected
+                onToggle()
+            }
+        }
+        val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        info.addView(label(item.name, 12, textPrimary, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        val meta = item.settings?.let {
+            "${selectedResolution} · ${it.aspectRatio} · ${it.durationSeconds}s · ${it.backgroundMode}"
+        } ?: "Metadata default ($selectedResolution · 16:9 · 8s)"
+        val subTxt = if (hasIssues) "⚠ ${item.issues.first()}" else meta
+        info.addView(space(2))
+        info.addView(label(subTxt, 10, if (hasIssues) warn else textSecondary, false).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(spaceWidth(8))
+        val pill = label(if (item.selected) "SIAP" else "SKIP", 9, if (item.selected) Color.WHITE else textSecondary, true).apply {
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+            background = rounded(if (item.selected) accent else cardColor, 8)
+        }
+        row.addView(pill)
+        return row
     }
 
     private fun renderExportBatchList() {
         if (!::exportBatchListContainer.isInitialized) return
         exportBatchListContainer.removeAllViews()
-        currentBatchItems.forEachIndexed { idx, item ->
-            val hasIssues = item.issues.isNotEmpty()
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(11), dp(9), dp(11), dp(9))
-                background = ripple(
-                    bordered(if (item.selected) accentDim else fieldColor, 12, if (item.selected) accentLine else strokeColor),
-                    12
-                )
-                isClickable = true
-                setOnClickListener {
-                    item.selected = !item.selected
-                    renderExportBatchList()
-                }
-            }
-            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            info.addView(label(item.name, 12, textPrimary, true).apply { maxLines = 1 })
-            val meta = item.settings?.let {
-                "${it.resolution} · ${it.aspectRatio} · ${it.durationSeconds}s · ${it.backgroundMode}"
-            } ?: "Metadata default (1080p · 16:9 · 8s)"
-            val subTxt = if (hasIssues) "⚠ ${item.issues.first()}" else meta
-            info.addView(space(2))
-            info.addView(label(subTxt, 10, if (hasIssues) warn else textSecondary, false).apply { maxLines = 1 })
-            row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(spaceWidth(8))
-            val pill = label(if (item.selected) "SIAP" else "SKIP", 9, if (item.selected) Color.WHITE else textSecondary, true).apply {
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-                background = rounded(if (item.selected) accent else cardColor, 8)
-            }
-            row.addView(pill)
+        val previewLimit = 3
+        val previewItems = currentBatchItems.take(previewLimit)
+        previewItems.forEachIndexed { idx, item ->
+            val row = buildBatchItemRow(item) { renderExportBatchList() }
             exportBatchListContainer.addView(row, LinearLayout.LayoutParams(-1, -2))
-            if (idx < currentBatchItems.lastIndex) exportBatchListContainer.addView(space(6))
+            if (idx < previewItems.lastIndex) exportBatchListContainer.addView(space(6))
         }
         val selectedCount = currentBatchItems.count { it.selected }
         if (::exportBatchSummaryLabel.isInitialized) {
-            exportBatchSummaryLabel.text = "$currentBatchZipName · $selectedCount/${currentBatchItems.size} file siap (rasio, durasi & latar ikut HTML)"
+            exportBatchSummaryLabel.text = "$currentBatchZipName · $selectedCount/${currentBatchItems.size} file siap"
         }
-        if (::renderButton.isInitialized && !renderInProgress) {
-            renderButton.text = "Ekspor $selectedCount Video (ZIP)"
-            renderButton.isEnabled = selectedCount > 0
-            renderButton.alpha = if (selectedCount > 0) 1f else 0.45f
+        if (::exportBatchExpandBtn.isInitialized) {
+            exportBatchExpandBtn.visibility = if (currentBatchItems.isNotEmpty()) View.VISIBLE else View.GONE
+            exportBatchExpandBtn.text = if (currentBatchItems.size > previewLimit) {
+                "Lihat semua ${currentBatchItems.size} file & atur antrean  ›"
+            } else {
+                "Atur antrean di overlay ($selectedCount/${currentBatchItems.size} siap)  ›"
+            }
         }
+        if (!renderInProgress) restoreRenderButtonState()
+    }
+
+    private fun showBatchQueueSheet() {
+        if (currentBatchItems.isEmpty()) return
+        val dialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(170, 2, 4, 10))
+            setOnClickListener { dialog.dismiss() }
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(20))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadii = floatArrayOf(
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(1), strokeColor)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+        sheet.addView(View(this).apply { background = rounded(strokeColor, 4) },
+            LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            }
+        )
+        val header = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(label("Antrean HTML (.ZIP)", 16, textPrimary, true))
+        val sheetSub = label("", 11, accentEnd, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        }
+        titleCol.addView(space(2))
+        titleCol.addView(sheetSub)
+        header.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(spaceWidth(8))
+        val closeBtn = smallTextButton("✕").apply { setOnClickListener { dialog.dismiss() } }
+        header.addView(closeBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
+        sheet.addView(header)
+        sheet.addView(space(10))
+
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun refreshSheet() {
+            listCol.removeAllViews()
+            val selectedCount = currentBatchItems.count { it.selected }
+            sheetSub.text = "$currentBatchZipName · $selectedCount/${currentBatchItems.size} file siap"
+            currentBatchItems.forEachIndexed { idx, item ->
+                val row = buildBatchItemRow(item) {
+                    refreshSheet()
+                    renderExportBatchList()
+                }
+                listCol.addView(row, LinearLayout.LayoutParams(-1, -2))
+                if (idx < currentBatchItems.lastIndex) listCol.addView(space(6))
+            }
+        }
+
+        val quickRow = horizontal()
+        val selectAllBtn = smallTextButton("Pilih Semua").apply {
+            setOnClickListener {
+                currentBatchItems.forEach { it.selected = true }
+                refreshSheet()
+                renderExportBatchList()
+            }
+        }
+        val clearAllBtn = smallTextButton("Kosongkan").apply {
+            setOnClickListener {
+                currentBatchItems.forEach { it.selected = false }
+                refreshSheet()
+                renderExportBatchList()
+            }
+        }
+        quickRow.addView(selectAllBtn, LinearLayout.LayoutParams(0, dp(36), 1f))
+        quickRow.addView(spaceWidth(8))
+        quickRow.addView(clearAllBtn, LinearLayout.LayoutParams(0, dp(36), 1f))
+        sheet.addView(quickRow)
+        sheet.addView(space(10))
+
+        refreshSheet()
+        val maxScrollHeight = (resources.displayMetrics.heightPixels * 0.52f).toInt().coerceAtLeast(dp(220))
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            addView(listCol, FrameLayout.LayoutParams(-1, -2))
+        }
+        sheet.addView(scroll, LinearLayout.LayoutParams(-1, maxScrollHeight))
+        sheet.addView(space(12))
+        val doneBtn = button("Selesai", true).apply { setOnClickListener { dialog.dismiss() } }
+        sheet.addView(doneBtn, LinearLayout.LayoutParams(-1, dp(46)))
+
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        dialog.setContentView(root)
+        dialog.window?.setLayout(-1, -1)
+        dialog.show()
     }
 
     private fun triggerBatchRenderFromExportPage() {
@@ -1461,6 +1582,7 @@ p{
                     }
                 }
 
+                appendRenderLog("Total waktu proses: " + formatElapsedDuration((SystemClock.elapsedRealtime() - renderStartedAtMs).coerceAtLeast(0L)))
                 runOnUiThread {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     val summaryMsg = if (failCount == 0) {
@@ -1482,10 +1604,7 @@ p{
                         progress.progress = 0
                         renderPercentLabel.text = "0%"
                         status.text = "Batch dibatalkan"
-                        if (::renderButton.isInitialized) {
-                            renderButton.isEnabled = true
-                            renderButton.alpha = 1f
-                        }
+                        restoreRenderButtonState()
                         hideRenderOverlay()
                         toast("Batch dibatalkan ($successCount video tersimpan)")
                     } else {
@@ -2664,50 +2783,42 @@ p{
             }
         }
         val batchTop = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-        batchTop.addView(cardHeader(R.drawable.ic_film, "Antrean HTML (.ZIP)", "LATAR & RASIO IKUT HTML"), LinearLayout.LayoutParams(0, -2, 1f))
+        batchTop.addView(cardHeader(R.drawable.ic_film, "Antrean HTML (.ZIP)", null), LinearLayout.LayoutParams(0, -2, 1f))
+        batchTop.addView(spaceWidth(8))
         val repickZipBtn = compactPillButton("Ganti ZIP").apply {
             setOnClickListener { pickBatchZipFile() }
         }
         batchTop.addView(repickZipBtn, LinearLayout.LayoutParams(-2, dp(30)))
         exportBatchCard.addView(batchTop)
-        exportBatchCard.addView(space(6))
-        exportBatchSummaryLabel = label("", 11, accentEnd, true)
-        exportBatchCard.addView(exportBatchSummaryLabel)
         exportBatchCard.addView(space(8))
-        exportBatchListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val batchScroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(exportBatchListContainer, FrameLayout.LayoutParams(-1, -2))
+        exportBatchSummaryLabel = label("", 11, accentEnd, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }
-        exportBatchCard.addView(batchScroll, LinearLayout.LayoutParams(-1, dp(210)))
+        exportBatchCard.addView(exportBatchSummaryLabel)
+        exportBatchCard.addView(space(2))
+        exportBatchCard.addView(label("Rasio, durasi & latar mengikuti tiap file HTML", 10, textSecondary, false).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        exportBatchCard.addView(space(10))
+        exportBatchListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        exportBatchCard.addView(exportBatchListContainer, LinearLayout.LayoutParams(-1, -2))
+        exportBatchCard.addView(space(8))
+        exportBatchExpandBtn = smallTextButton("Lihat semua & atur antrean  ›").apply {
+            visibility = View.GONE
+            setOnClickListener { showBatchQueueSheet() }
+        }
+        exportBatchCard.addView(exportBatchExpandBtn, LinearLayout.LayoutParams(-1, dp(38)))
         content.addView(exportBatchCard)
         content.addView(space(11))
 
         exportResolutionCard = card()
         exportResolutionCard.addView(cardHeader(R.drawable.ic_sliders, "Resolusi output", "UKURAN PIXEL"))
         exportResolutionCard.addView(space(10))
-        addChoiceGroup(
-            exportResolutionCard, "resolution",
-            listOf("720p", "1080p", "2K", "4K", "Custom"),
-            selectedResolution
-        ) {
-            val prevRes = selectedResolution
-            selectedResolution = it
-            if (it == "Custom" && prevRes != "Custom" && ::customWidth.isInitialized && ::customHeight.isInitialized) {
-                val autoSize = resolveSizeForSettings(projectSettings.copy(resolution = prevRes))
-                syncingProjectControls = true
-                try {
-                    customWidth.setText(autoSize.first.toString())
-                    customHeight.setText(autoSize.second.toString())
-                } finally {
-                    syncingProjectControls = false
-                }
-            }
-            updateCustomRows()
-            updatePreviewViewport()
-            updateExportProjectSummary()
-            saveProjectSettings()
-        }
+        exportResolutionGroupHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        exportResolutionCard.addView(exportResolutionGroupHost, LinearLayout.LayoutParams(-1, -2))
+        rebuildResolutionChoiceGroup(isBatchExportMode)
         customSizeRow = horizontal().apply { visibility = View.GONE }
         customWidth = numberField("Lebar px", projectSettings.customWidth.toString())
         customHeight = numberField("Tinggi px", projectSettings.customHeight.toString())
@@ -5486,6 +5597,7 @@ p{
                 val saved = saveVideo(result.file, result.outputFormat)
                 appendRenderLog("Output tersimpan: ${saved.second}")
                 appendRenderLog("Encoder: ${result.encoderName} · hardware=${result.hardwareAccelerated}")
+                appendRenderLog("Total waktu proses: " + formatElapsedDuration((SystemClock.elapsedRealtime() - renderStartedAtMs).coerceAtLeast(0L)))
                 val outputName = saved.second.substringAfterLast("/")
                 runOnUiThread {
                     addRecentHistory(
@@ -5522,10 +5634,7 @@ p{
                         progress.progress = 0
                         renderPercentLabel.text = "0%"
                         status.text = "Render dibatalkan"
-                        if (::renderButton.isInitialized) {
-                            renderButton.isEnabled = true
-                            renderButton.alpha = 1f
-                        }
+                        restoreRenderButtonState()
                         hideRenderOverlay()
                         toast("Render dibatalkan")
                         refreshPreview(previewPositionMs, previewWasPlaying)
@@ -6239,14 +6348,79 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
+    private fun rebuildResolutionChoiceGroup(batchMode: Boolean) {
+        if (!::exportResolutionGroupHost.isInitialized) return
+        lastResolutionGroupBatchMode = batchMode
+        exportResolutionGroupHost.removeAllViews()
+        val opts = if (batchMode) {
+            listOf("720p", "1080p", "2K", "4K")
+        } else {
+            listOf("720p", "1080p", "2K", "4K", "Custom")
+        }
+        addChoiceGroup(exportResolutionGroupHost, "resolution", opts, selectedResolution) {
+            val prevRes = selectedResolution
+            selectedResolution = it
+            if (it == "Custom" && prevRes != "Custom" && ::customWidth.isInitialized && ::customHeight.isInitialized) {
+                val autoSize = resolveSizeForSettings(projectSettings.copy(resolution = prevRes))
+                syncingProjectControls = true
+                try {
+                    customWidth.setText(autoSize.first.toString())
+                    customHeight.setText(autoSize.second.toString())
+                } finally {
+                    syncingProjectControls = false
+                }
+            }
+            updateCustomRows()
+            updatePreviewViewport()
+            updateExportProjectSummary()
+            saveProjectSettings()
+            if (isBatchExportMode) renderExportBatchList()
+        }
+    }
+
+    private fun restoreRenderButtonState() {
+        if (!::renderButton.isInitialized) return
+        if (isBatchExportMode) {
+            val selectedCount = currentBatchItems.count { it.selected }
+            renderButton.text = "Ekspor $selectedCount Video (ZIP)"
+            renderButton.isEnabled = selectedCount > 0
+            renderButton.alpha = if (selectedCount > 0) 1f else 0.45f
+        } else {
+            renderButton.text = "Render video di HP"
+            renderButton.isEnabled = true
+            renderButton.alpha = 1f
+        }
+    }
+
+    private fun formatElapsedDuration(elapsedMs: Long): String {
+        val ms = elapsedMs.coerceAtLeast(0L)
+        if (ms < 1000L) return "< 1 detik"
+        if (ms < 60_000L) {
+            return String.format(java.util.Locale.US, "%.1f detik", ms / 1000.0)
+        }
+        val totalSec = ms / 1000L
+        val hours = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return if (hours > 0L) {
+            "${hours} jam ${mins} menit ${secs} detik"
+        } else {
+            "${mins} menit ${secs} detik"
+        }
+    }
+
     private fun setRendering(active: Boolean, message: String) {
         renderInProgress = active
-        renderButton.isEnabled = !active
-        renderButton.alpha = if (active) 0.55f else 1f
         progress.visibility = View.VISIBLE
         renderPercentLabel.text = progress.progress.coerceIn(0, 100).toString() + "%"
         status.text = message
-        renderButton.text = if (active) "Rendering…" else "Render video di HP"
+        if (active) {
+            renderButton.isEnabled = false
+            renderButton.alpha = 0.55f
+            renderButton.text = "Rendering…"
+        } else {
+            restoreRenderButtonState()
+        }
         appendRenderLog(message)
         syncRenderOverlay(active, message)
     }
