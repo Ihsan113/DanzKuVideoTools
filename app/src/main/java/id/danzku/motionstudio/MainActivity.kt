@@ -168,7 +168,6 @@ class MainActivity : Activity() {
     private lateinit var trimSelectionBadge: TextView
     private var trimStartSecState: Double = 0.0
     private var trimEndSecState: Double = 0.0
-    private lateinit var savedSwatchesRow: LinearLayout
     private lateinit var previewZoomButton: TextView
     private lateinit var previewGuideButton: TextView
     private var previewZoomScale = 1f
@@ -383,7 +382,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.9", 10, textSecondary, true).apply {
+        val version = label("v0.11.10", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -1762,19 +1761,6 @@ p{
         }
         solidColorSection.addView(space(8))
         solidColorSection.addView(swatches)
-        solidColorSection.addView(space(12))
-        val savedHeader = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
-        savedHeader.addView(label("Warna tersimpan", 10, textSecondary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        val saveSwatchBtn = smallTextButton("+ Simpan").apply {
-            textSize = 10.5f
-            setOnClickListener { saveCurrentColorSwatch() }
-        }
-        savedHeader.addView(saveSwatchBtn, LinearLayout.LayoutParams(dp(74), dp(28)))
-        solidColorSection.addView(savedHeader)
-        solidColorSection.addView(space(6))
-        savedSwatchesRow = horizontal()
-        solidColorSection.addView(savedSwatchesRow)
-        refreshSavedSwatchesRow()
         syncBgSectionVisibility()
         bgSheetBody.addView(solidColorSection)
         backgroundHexInput.addTextChangedListener(projectSettingsWatcher {
@@ -2503,7 +2489,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.9")
+        infoRow(app, "Versi", "0.11.10")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -5020,81 +5006,6 @@ p{
         toast("Guide: ${next.label}")
     }
 
-    private fun readSavedSwatches(): MutableList<String> {
-        val raw = prefs.getString("saved_bg_swatches", "[]") ?: "[]"
-        return try {
-            val arr = org.json.JSONArray(raw)
-            val list = mutableListOf<String>()
-            for (i in 0 until arr.length()) {
-                val c = arr.optString(i, "")
-                if (c.matches(Regex("^#[0-9A-Fa-f]{6}$"))) list.add(c.uppercase())
-            }
-            list
-        } catch (_: Throwable) {
-            mutableListOf()
-        }
-    }
-
-    private fun saveCurrentColorSwatch() {
-        val hex = (normalizeHexColor(selectedBackgroundColor) ?: return).uppercase()
-        val list = readSavedSwatches()
-        list.remove(hex)
-        list.add(0, hex)
-        while (list.size > 6) list.removeAt(list.lastIndex)
-        val arr = org.json.JSONArray()
-        list.forEach { arr.put(it) }
-        prefs.edit().putString("saved_bg_swatches", arr.toString()).apply()
-        refreshSavedSwatchesRow()
-        toast("Warna $hex disimpan")
-    }
-
-    private fun refreshSavedSwatchesRow() {
-        if (!::savedSwatchesRow.isInitialized) return
-        savedSwatchesRow.removeAllViews()
-        val list = readSavedSwatches()
-        if (list.isEmpty()) {
-            savedSwatchesRow.addView(label("Belum ada warna tersimpan · ketuk + Simpan", 10, textSecondary, false))
-            return
-        }
-        list.forEachIndexed { idx, hex ->
-            val chip = View(this).apply {
-                background = GradientDrawable().apply {
-                    setColor(parseProjectColor(hex))
-                    cornerRadius = dp(8).toFloat()
-                    setStroke(dp(1), strokeColor)
-                }
-                isClickable = true
-                setOnClickListener {
-                    selectedBackgroundColor = hex
-                    lastSolidColor = hex
-                    if (::backgroundHexInput.isInitialized) backgroundHexInput.setText(hex)
-                    if (::backgroundColorPreview.isInitialized) backgroundColorPreview.background = rounded(parseProjectColor(hex), 10)
-                    if (::bgHsvPicker.isInitialized) bgHsvPicker.setHexColor(hex)
-                    saveProjectSettings()
-                    applyProjectSettingsToPreview(currentPreviewPositionMs() / 1000.0)
-                }
-                setOnLongClickListener {
-                    val updated = readSavedSwatches()
-                    updated.remove(hex)
-                    val arr = org.json.JSONArray()
-                    updated.forEach { arr.put(it) }
-                    prefs.edit().putString("saved_bg_swatches", arr.toString()).apply()
-                    refreshSavedSwatchesRow()
-                    toast("Warna $hex dihapus")
-                    true
-                }
-            }
-            savedSwatchesRow.addView(chip, LinearLayout.LayoutParams(0, dp(26), 1f).apply {
-                if (idx > 0) marginStart = dp(6)
-            })
-        }
-        if (list.size < 6) {
-            repeat(6 - list.size) {
-                savedSwatchesRow.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f).apply { marginStart = dp(6) })
-            }
-        }
-    }
-
     private fun buildCleanSyncedHtml(rawHtml: String): String {
         val jsonStr = projectSettings.toJson().toString(2)
         val regex = Regex(
@@ -5353,7 +5264,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.9 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.10 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -5372,7 +5283,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.9 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.10 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
