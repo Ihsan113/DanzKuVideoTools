@@ -47,7 +47,11 @@ class SoftwareFallbackRenderer(
     ): RenderResult {
         val effectiveSeconds = (durationSecondsOverride ?: seconds.toDouble()).coerceIn(0.5, 30.0)
         require(effectiveSeconds in 0.5..30.0) { "Durasi harus 0,5–30 detik" }
-        val selectedCodec = if (outputFormat == "WebM") "VP9" else codec
+        val selectedCodec = when {
+            transparent && outputFormat == "MOV" -> "ProRes 4444"
+            outputFormat == "WebM" -> "VP9"
+            else -> codec
+        }
         val totalFrames = kotlin.math.round(effectiveSeconds * fps).toInt().coerceAtLeast(1)
         var gpuFrameCapture: WebViewImageReaderCapture? = null
         var cpuFrameCapture: WebViewFrameCapture? = null
@@ -116,7 +120,7 @@ class SoftwareFallbackRenderer(
         val jpegExecutor = if (bitmaps.size > 1) {
             Executors.newFixedThreadPool(minOf(2, bitmaps.size))
         } else null
-        val slotFutures = arrayOfNulls<Future<Double>?>(bitmaps.size)
+        val slotFutures = arrayOfNulls<Future<Double>>(bitmaps.size)
 
         val frameFolder = File(
             context.cacheDir,
@@ -163,7 +167,19 @@ class SoftwareFallbackRenderer(
             onLog("Frame preparation path: " + captureModeLabel)
             for (index in 0 until totalFrames) {
                 if (shouldCancel()) throw RenderCancelledException()
-                val writeBitmap = bitmaps[index % bitmaps.size]
+                val slot = index % bitmaps.size
+                val prevSlotFuture = slotFutures[slot]
+                if (prevSlotFuture != null) {
+                    val prevJpegMs = try {
+                        prevSlotFuture.get()
+                    } finally {
+                        slotFutures[slot] = null
+                    }
+                    jpegWriteTotalMs += prevJpegMs
+                    jpegWriteMaxMs = maxOf(jpegWriteMaxMs, prevJpegMs)
+                    jpegWriteCount++
+                }
+                val writeBitmap = bitmaps[slot]
 
                 // Preserve last frame content on static reuse when using ping-pong bitmaps.
                 val previousBitmap = if (index > 0 && bitmaps.size > 1) bitmaps[(index - 1) % bitmaps.size] else null
@@ -252,19 +268,6 @@ class SoftwareFallbackRenderer(
                             " · t=" + animationTime + "s · " +
                             String.format(Locale.US, "%.2f", capture.totalMs) + " ms"
                     )
-                }
-
-                val slot = index % bitmaps.size
-                val prevSlotFuture = slotFutures[slot]
-                if (prevSlotFuture != null) {
-                    val prevJpegMs = try {
-                        prevSlotFuture.get()
-                    } finally {
-                        slotFutures[slot] = null
-                    }
-                    jpegWriteTotalMs += prevJpegMs
-                    jpegWriteMaxMs = maxOf(jpegWriteMaxMs, prevJpegMs)
-                    jpegWriteCount++
                 }
 
                 val ext = if (transparent) ".png" else ".jpg"
@@ -362,9 +365,8 @@ class SoftwareFallbackRenderer(
             if (frameFolder.exists()) {
                 val trashFolder = File(context.cacheDir, "danzku-trash-" + System.nanoTime())
                 if (frameFolder.renameTo(trashFolder)) {
-                    Thread({ trashFolder.deleteRecursively() }, "danzku-frame-cleanup").apply {
-                        isDaemon = true
-                        start()
+                    kotlin.concurrent.thread(isDaemon = true, name = "danzku-frame-cleanup") {
+                        trashFolder.deleteRecursively()
                     }
                 } else {
                     frameFolder.deleteRecursively()
@@ -578,6 +580,7 @@ class SoftwareFallbackRenderer(
         val threadLabel = if (cpuThreads <= 0) "auto threads" else cpuThreads.toString() + " threads"
         val encoder = when (codec) {
             "H.265" -> "libx265 CPU · " + preset
+            "ProRes 4444" -> "prores_ks 4444 Alpha"
             "VP9" -> "libvpx-vp9 CPU"
             else -> "libx264 CPU · " + preset
         }

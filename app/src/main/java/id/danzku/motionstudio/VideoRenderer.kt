@@ -82,7 +82,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         }
         require(!(forceSoftware && forceHardware)) { "Pilih satu render engine saja" }
         require(outputFormat in listOf("MP4", "MOV", "WebM")) { "Format output tidak didukung" }
-        require(codec in listOf("H.264", "H.265", "VP9")) { "Codec tidak didukung" }
+        require(codec in listOf("H.264", "H.265", "VP9", "ProRes 4444")) { "Codec tidak didukung" }
         require(playbackSpeed in 0.25..4.0) { "Kecepatan video harus 0,25×–4×" }
         require(encodePreset in listOf("ultrafast", "veryfast", "medium")) { "Preset render tidak valid" }
 
@@ -100,7 +100,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
         }
 
         if (forceHardware) {
-            require(outputFormat == "MP4" && codec != "VP9") {
+            require(outputFormat == "MP4" && codec != "VP9" && codec != "ProRes 4444") {
                 "Mode Hardware saat ini mendukung MP4 dengan H.264 atau H.265. Untuk MOV/WebM/VP9 gunakan Auto atau Software."
             }
             onLog("Engine=Hardware (forced) · software codec and FFmpeg fallback disabled")
@@ -125,7 +125,7 @@ class VideoRenderer(private val context: Context, private val webView: WebView) 
             }
         }
 
-        if (outputFormat == "MP4" && codec != "VP9") {
+        if (outputFormat == "MP4" && codec != "VP9" && codec != "ProRes 4444") {
             if (skipHardwarePreflight) {
                 onLog("Engine=Auto · cached hardware profile, skipping probe")
                 onProgress(0, "Hardware siap · mulai render utama")

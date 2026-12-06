@@ -186,6 +186,8 @@ class MainActivity : Activity() {
     private lateinit var exportBatchCard: LinearLayout
     private lateinit var exportBatchSummaryLabel: TextView
     private lateinit var exportBatchListContainer: LinearLayout
+    private lateinit var exportFormatNoticeLabel: TextView
+    private lateinit var exportEngineNoticeLabel: TextView
     private var activeEditorSheet: Dialog? = null
 
     private var selectedFormat = "MP4"
@@ -393,7 +395,7 @@ p{
         brand.addView(space(2))
         brand.addView(label("Create. Edit. Render.", 10, accent, true))
         topBar.addView(brand)
-        val version = label("v0.11.16", 10, textSecondary, true).apply {
+        val version = label("v0.11.18", 10, textSecondary, true).apply {
             setPadding(dp(8), dp(4), dp(8), dp(4))
             background = bordered(cardColor, 9, strokeColor)
         }
@@ -1178,6 +1180,7 @@ p{
             renderButton.isEnabled = true
             renderButton.alpha = 1f
         }
+        syncExportCapabilityControls()
     }
 
     private fun renderExportBatchList() {
@@ -1335,7 +1338,11 @@ p{
                     val dims = resolveSizeForSettings(cfg)
                     val isTransparent = cfg.backgroundMode == "Transparent"
                     val outFmt = if (isTransparent && requestedFormat == "MP4") "WebM" else requestedFormat
-                    val codec = if (isTransparent && outFmt == "WebM") "VP9" else requestedCodec
+                    val codec = when {
+                        isTransparent && outFmt == "MOV" -> "ProRes 4444"
+                        isTransparent && outFmt == "WebM" -> "VP9"
+                        else -> requestedCodec
+                    }
                     val forceSw = if (isTransparent) true else (engineMode == "Software")
                     val forceHw = if (isTransparent) false else (engineMode == "Hardware")
                     val trimRange = cfg.effectiveTrimRange()
@@ -2699,25 +2706,36 @@ p{
             if (it == "WebM") {
                 selectedCodec = "VP9"
                 setChoice("codec", "VP9")
-            } else if (selectedCodec == "VP9") {
+            } else if (it == "MOV" && !isBatchExportMode && selectedBackgroundMode == "Transparent") {
+                selectedCodec = "ProRes 4444"
+                setChoice("codec", "ProRes 4444")
+            } else if (selectedCodec == "VP9" || selectedCodec == "ProRes 4444") {
                 selectedCodec = "Auto"
                 setChoice("codec", "Auto")
             }
+            syncExportCapabilityControls()
             refreshPresetSelection()
         }
         formatCard.addView(space(12))
         formatCard.addView(label("Video codec", 11, textSecondary, true))
-        addChoiceGroup(formatCard, "codec", listOf("Auto", "H.264", "H.265", "VP9"), selectedCodec) {
+        addChoiceGroup(formatCard, "codec", listOf("Auto", "H.264", "H.265", "VP9", "ProRes 4444"), selectedCodec) {
             selectedCodec = it
             if (it == "VP9" && selectedFormat != "WebM") {
                 selectedFormat = "WebM"
                 setChoice("format", "WebM")
-            } else if (it != "VP9" && it != "Auto" && selectedFormat == "WebM") {
+            } else if (it == "ProRes 4444" && selectedFormat != "MOV") {
+                selectedFormat = "MOV"
+                setChoice("format", "MOV")
+            } else if (it !in listOf("VP9", "Auto", "ProRes 4444") && selectedFormat == "WebM") {
                 selectedFormat = "MP4"
                 setChoice("format", "MP4")
             }
+            syncExportCapabilityControls()
             refreshPresetSelection()
         }
+        formatCard.addView(space(6))
+        exportFormatNoticeLabel = label("", 10, accentEnd, false).apply { visibility = View.GONE }
+        formatCard.addView(exportFormatNoticeLabel)
         content.addView(formatCard)
         content.addView(space(10))
 
@@ -2782,10 +2800,13 @@ p{
             updateSoftwareOptionsDisclosure()
         }
         engineCard.addView(space(6))
+        exportEngineNoticeLabel = label("", 10, accentEnd, false).apply { visibility = View.GONE }
+        engineCard.addView(exportEngineNoticeLabel)
         engineCard.addView(label(
             "Auto memakai hardware lebih dulu dan beralih ke Software jika perlu. Hardware wajib MediaCodec yang kompatibel. Software memakai FFmpeg di CPU.",
             10, textSecondary, false
         ))
+        syncExportCapabilityControls()
         engineCard.addView(space(10))
         engineCard.addView(softwareOptionsToggle, LinearLayout.LayoutParams(-1, dp(40)))
         softwareOptionsPanel.addView(space(10))
@@ -2888,6 +2909,7 @@ p{
         } else "$dur detik"
         exportProjectSummary.text =
             "$selectedResolution ($ratioLabel) · $sizeText · $durText · $speedLabel · $selectedBackgroundMode"
+        syncExportCapabilityControls()
     }
 
     private fun buildProjectsPage(): ScrollView {
@@ -3028,7 +3050,7 @@ p{
         val app = card()
         app.addView(cardHeader(R.drawable.ic_settings, "Aplikasi", "INFO"))
         app.addView(space(7))
-        infoRow(app, "Versi", "0.11.16")
+        infoRow(app, "Versi", "0.11.18")
         infoRow(app, "Lisensi", "GPL-3.0 · Open source")
         infoRow(app, "Cloud render", "Tidak digunakan")
         content.addView(app)
@@ -4466,6 +4488,115 @@ p{
         setChoice(key, initial)
     }
 
+    private fun setGroupOptionEnabled(key: String, option: String, enabled: Boolean) {
+        val btn = groupButtons[key]?.firstOrNull { it.first == option }?.second ?: return
+        btn.isEnabled = enabled
+        btn.isClickable = enabled
+        btn.alpha = if (enabled) 1f else 0.36f
+    }
+
+    private fun syncExportCapabilityControls() {
+        val singleTransparent = !isBatchExportMode && selectedBackgroundMode == "Transparent"
+
+        if (groupButtons.containsKey("format")) {
+            setGroupOptionEnabled("format", "MP4", !singleTransparent)
+            setGroupOptionEnabled("format", "MOV", true)
+            setGroupOptionEnabled("format", "WebM", true)
+            if (singleTransparent && selectedFormat == "MP4") {
+                selectedFormat = "WebM"
+                setChoice("format", "WebM")
+            }
+        }
+
+        if (groupButtons.containsKey("codec")) {
+            if (singleTransparent) {
+                if (selectedFormat == "MOV") {
+                    setGroupOptionEnabled("codec", "Auto", false)
+                    setGroupOptionEnabled("codec", "H.264", false)
+                    setGroupOptionEnabled("codec", "H.265", false)
+                    setGroupOptionEnabled("codec", "VP9", false)
+                    setGroupOptionEnabled("codec", "ProRes 4444", true)
+                    if (selectedCodec != "ProRes 4444") {
+                        selectedCodec = "ProRes 4444"
+                        setChoice("codec", "ProRes 4444")
+                    }
+                } else {
+                    setGroupOptionEnabled("codec", "Auto", false)
+                    setGroupOptionEnabled("codec", "H.264", false)
+                    setGroupOptionEnabled("codec", "H.265", false)
+                    setGroupOptionEnabled("codec", "VP9", true)
+                    setGroupOptionEnabled("codec", "ProRes 4444", false)
+                    if (selectedCodec != "VP9") {
+                        selectedCodec = "VP9"
+                        setChoice("codec", "VP9")
+                    }
+                }
+            } else {
+                setGroupOptionEnabled("codec", "ProRes 4444", false)
+                if (selectedFormat == "WebM") {
+                    setGroupOptionEnabled("codec", "Auto", false)
+                    setGroupOptionEnabled("codec", "H.264", false)
+                    setGroupOptionEnabled("codec", "H.265", false)
+                    setGroupOptionEnabled("codec", "VP9", true)
+                    if (selectedCodec != "VP9") {
+                        selectedCodec = "VP9"
+                        setChoice("codec", "VP9")
+                    }
+                } else {
+                    setGroupOptionEnabled("codec", "Auto", true)
+                    setGroupOptionEnabled("codec", "H.264", true)
+                    setGroupOptionEnabled("codec", "H.265", true)
+                    setGroupOptionEnabled("codec", "VP9", false)
+                    if (selectedCodec == "VP9" || selectedCodec == "ProRes 4444") {
+                        selectedCodec = "Auto"
+                        setChoice("codec", "Auto")
+                    }
+                }
+            }
+        }
+
+        if (groupButtons.containsKey("renderEngine")) {
+            val allowHardware = !singleTransparent && selectedFormat == "MP4"
+            setGroupOptionEnabled("renderEngine", "Auto", !singleTransparent)
+            setGroupOptionEnabled("renderEngine", "Hardware", allowHardware)
+            setGroupOptionEnabled("renderEngine", "Software", true)
+            if (singleTransparent && selectedRenderEngine != "Software") {
+                selectedRenderEngine = "Software"
+                setChoice("renderEngine", "Software")
+            } else if (!allowHardware && selectedRenderEngine == "Hardware") {
+                selectedRenderEngine = "Auto"
+                setChoice("renderEngine", "Auto")
+            }
+        }
+
+        if (::exportFormatNoticeLabel.isInitialized) {
+            if (singleTransparent) {
+                exportFormatNoticeLabel.visibility = View.VISIBLE
+                exportFormatNoticeLabel.text = if (selectedFormat == "MOV") {
+                    "Mode Transparan MOV otomatis memakai ProRes 4444 Alpha (MP4 dinonaktifkan)."
+                } else {
+                    "Mode Transparan aktif: mendukung WebM (VP9 Alpha) & MOV (ProRes 4444). MP4 dinonaktifkan."
+                }
+            } else if (selectedFormat == "WebM") {
+                exportFormatNoticeLabel.visibility = View.VISIBLE
+                exportFormatNoticeLabel.text = "Container WebM memakai codec VP9."
+            } else {
+                exportFormatNoticeLabel.visibility = View.GONE
+            }
+        }
+        if (::exportEngineNoticeLabel.isInitialized) {
+            if (singleTransparent) {
+                exportEngineNoticeLabel.visibility = View.VISIBLE
+                exportEngineNoticeLabel.text = "Mode Transparan wajib memakai Software CPU (Auto & Hardware dinonaktifkan)."
+            } else if (selectedFormat != "MP4") {
+                exportEngineNoticeLabel.visibility = View.VISIBLE
+                exportEngineNoticeLabel.text = "Hardware MediaCodec hanya untuk MP4; format $selectedFormat memakai encoder Software."
+            } else {
+                exportEngineNoticeLabel.visibility = View.GONE
+            }
+        }
+    }
+
     private fun setChoice(key: String, value: String) {
         if (key == "ratio" && ratioCardTiles.isNotEmpty()) {
             refreshRatioCardTiles()
@@ -5241,12 +5372,16 @@ p{
         val requestedCodec = getCodec()
         val requestedFormat = selectedFormat
         val outputFormat = if (isTransparent && requestedFormat == "MP4") "WebM" else requestedFormat
-        val codec = if (isTransparent && outputFormat == "WebM") "VP9" else requestedCodec
+        val codec = when {
+            isTransparent && outputFormat == "MOV" -> "ProRes 4444"
+            isTransparent && outputFormat == "WebM" -> "VP9"
+            else -> requestedCodec
+        }
         val preset = getEncodePreset()
         val cpuThreads = getCpuThreads()
         val forceSoftware = if (isTransparent) true else (selectedRenderEngine == "Software")
         val forceHardware = if (isTransparent) false else (selectedRenderEngine == "Hardware")
-        if (forceHardware && (outputFormat != "MP4" || codec == "VP9")) {
+        if (forceHardware && (outputFormat != "MP4" || codec == "VP9" || codec == "ProRes 4444")) {
             toast("Mode Hardware hanya mendukung MP4 dengan H.264 atau H.265")
             return
         }
@@ -5825,7 +5960,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
             return
         }
         val report = buildString {
-            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.16 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
+            appendLine("Kode HTML animasi saya bermasalah di DanzKu Motion Studio 0.11.18 sehingga animasi tidak berjalan dengan benar. Tolong revisi dan kembalikan 1 file HTML lengkap yang valid tanpa penjelasan tambahan:")
             appendLine()
             appendLine("Daftar error / validasi:")
             issues.forEachIndexed { idx, item -> appendLine("${idx + 1}. $item") }
@@ -5844,7 +5979,7 @@ Pastikan semua objek proporsional di rasio `16:9`, `9:16`, dan `1:1`, memiliki e
     private fun showLicenseNotice() {
         showAppDialog(
             title = "Open-source notices",
-            message = "DanzKu Motion Studio 0.11.16 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
+            message = "DanzKu Motion Studio 0.11.18 menggunakan FFmpegKit maintained dengan encoder x264/x265 dari paket GPL-3.0. " +
                 "Aplikasi ini didistribusikan sebagai perangkat lunak GPL-3.0, tanpa garansi. " +
                 "Kamu boleh menjalankan, mempelajari, memodifikasi, dan membagikan aplikasi sesuai ketentuan GPL-3.0. " +
                 "Teks lisensi lengkap disertakan dalam file LICENSE di repository.",
